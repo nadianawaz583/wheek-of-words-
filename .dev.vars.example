@@ -1,5 +1,0 @@
-# Cloudflare Workers local secrets template (copy to .dev.vars for local wrangler dev; do not commit .dev.vars)
-# In production, set these via `npx wrangler secret put <KEY>` or Cloudflare Dashboard -> Workers & Pages -> Settings -> Variables and Secrets.
-SESSION_SECRET=
-ADMIN_PASSCODE=
-TURN_SERVER_URL=

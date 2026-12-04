@@ -1,4 +1,4 @@
-name: Deploy Wheel of Words to Cloudflare Workers
+name: Deploy Wheel of Words to Cloudflare
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    name: Build, Migrate D1 & Deploy Worker
+    name: Build & Deploy to Cloudflare Workers
     permissions:
       contents: read
       deployments: write
@@ -26,19 +26,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck frontend, server, and worker
+      - name: Typecheck application
         run: npm run lint
 
       - name: Build production SPA bundle
         run: npm run build
 
-      - name: Apply D1 database migrations & Deploy to Cloudflare Workers
+      - name: Deploy static assets to Cloudflare
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: |
-            d1 migrations apply DB --remote
-            deploy
+          command: deploy
         env:
           CI: true
