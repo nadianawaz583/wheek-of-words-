@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BadgeCheck, Download, Moon, Sun, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { toCloudinaryOptimizedUrl } from '../lib/cloudinary';
 
 export const BrandMark: React.FC<{ size?: number }> = ({ size = 32 }) => (
   <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" className="shrink-0">
@@ -41,7 +42,7 @@ export const Avatar: React.FC<{
       >
         {src && !failed ? (
           <img
-            src={src}
+            src={toCloudinaryOptimizedUrl(src, { width: 256 })}
             alt={safeName}
             referrerPolicy="no-referrer"
             onError={() => setFailed(true)}

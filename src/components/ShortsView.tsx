@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, uploadMediaFile } from '../lib/api';
+import { toCloudinaryOptimizedUrl } from '../lib/cloudinary';
 import { useApp } from '../context/AppContext';
 import type { ReelItem } from '../types';
 import { Avatar, EmptyState, RichCaption, VerifiedBadge, formatCompactCount } from './DesignSystem';
@@ -255,8 +256,8 @@ export const ShortsView: React.FC = () => {
           <video
             ref={videoRef}
             key={current.id}
-            src={current.videoUrl}
-            poster={current.posterUrl || undefined}
+            src={toCloudinaryOptimizedUrl(current.videoUrl)}
+            poster={current.posterUrl ? toCloudinaryOptimizedUrl(current.posterUrl, { width: 900 }) : undefined}
             autoPlay
             loop
             muted={muted}
@@ -267,7 +268,7 @@ export const ShortsView: React.FC = () => {
         ) : (
           <div onClick={() => setPaused((p) => !p)} className="relative w-full h-full cursor-pointer">
             <img
-              src={current.posterUrl}
+              src={toCloudinaryOptimizedUrl(current.posterUrl || '', { width: 900 })}
               alt={current.caption}
               referrerPolicy="no-referrer"
               className={`w-full h-full object-cover transition-transform duration-[4000ms] ${paused ? 'scale-100' : 'scale-105'}`}

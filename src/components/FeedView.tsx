@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, uploadMediaFile } from '../lib/api';
+import { toCloudinaryOptimizedUrl } from '../lib/cloudinary';
 import { useApp } from '../context/AppContext';
 import type { CommentItem, PostItem } from '../types';
 import { Avatar, EmptyState, RichCaption, VerifiedBadge, formatCompactCount, formatRelativeTime } from './DesignSystem';
@@ -280,10 +281,10 @@ export const PostCard: React.FC<{
       {mediaList.length > 0 && activeMedia && (
         <div className="relative bg-black aspect-[4/3] sm:aspect-[16/11] overflow-hidden">
           {activeMedia.media_type === 'video' ? (
-            <video src={activeMedia.media_url} controls playsInline className="w-full h-full object-cover" />
+            <video src={toCloudinaryOptimizedUrl(activeMedia.media_url)} controls playsInline className="w-full h-full object-cover" />
           ) : (
             <img
-              src={activeMedia.media_url}
+              src={toCloudinaryOptimizedUrl(activeMedia.media_url, { width: 1400 })}
               alt={post.caption || authorName}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"

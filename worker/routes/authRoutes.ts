@@ -311,11 +311,17 @@ authRoutes.post('/2fa/toggle', requireAuth, async (c) => {
 });
 
 authRoutes.get('/integrations-status', (c) => {
+  const cloudName = (c.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const cloudinaryConfigured = Boolean(
+    cloudName && (c.env.CLOUDINARY_API_KEY || '').trim() && (c.env.CLOUDINARY_API_SECRET || '').trim(),
+  );
   return c.json({
     googleOAuthConfigured: Boolean(c.env.VITE_GOOGLE_CLIENT_ID),
     supabaseConfigured: Boolean(c.env.VITE_SUPABASE_URL && c.env.VITE_SUPABASE_ANON_KEY),
     fcmConfigured: Boolean(c.env.VITE_FCM_VAPID_KEY),
     turnRelayConfigured: Boolean(c.env.TURN_SERVER_URL),
+    cloudinaryConfigured,
+    cloudinaryCloudName: cloudName || null,
     localBackendActive: true,
     cloudflareD1Active: true,
   });

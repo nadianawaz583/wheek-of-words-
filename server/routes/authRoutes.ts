@@ -300,11 +300,17 @@ authRouter.post('/2fa/toggle', requireAuth, (req: AuthedRequest, res) => {
 });
 
 authRouter.get('/integrations-status', (_req, res) => {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const cloudinaryConfigured = Boolean(
+    cloudName && (process.env.CLOUDINARY_API_KEY || '').trim() && (process.env.CLOUDINARY_API_SECRET || '').trim(),
+  );
   res.json({
     googleOAuthConfigured: Boolean(process.env.VITE_GOOGLE_CLIENT_ID),
     supabaseConfigured: Boolean(process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY),
     fcmConfigured: Boolean(process.env.VITE_FCM_VAPID_KEY),
     turnRelayConfigured: Boolean(process.env.TURN_SERVER_URL),
+    cloudinaryConfigured,
+    cloudinaryCloudName: cloudName || null,
     localBackendActive: true,
   });
 });

@@ -4,6 +4,10 @@ export interface Env {
   REALTIME_HUB: DurableObjectNamespace;
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
+  CLOUDINARY_FOLDER?: string;
   TURN_SERVER_URL?: string;
   VITE_GOOGLE_CLIENT_ID?: string;
   VITE_SUPABASE_URL?: string;

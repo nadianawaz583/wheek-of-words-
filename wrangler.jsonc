@@ -4,6 +4,12 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-04",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "CLOUDINARY_CLOUD_NAME": "",
+    "CLOUDINARY_API_KEY": "",
+    "CLOUDINARY_API_SECRET": "",
+    "CLOUDINARY_FOLDER": "wheel-of-words"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

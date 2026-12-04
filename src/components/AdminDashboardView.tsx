@@ -12,6 +12,7 @@ export const AdminDashboardView: React.FC = () => {
 
   const [tab, setTab] = useState<'overview' | 'users' | 'reports' | 'logs'>('overview');
   const [metrics, setMetrics] = useState<any>(null);
+  const [cloudinaryStatus, setCloudinaryStatus] = useState<{ configured: boolean; cloudName: string | null } | null>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
@@ -28,13 +29,20 @@ export const AdminDashboardView: React.FC = () => {
 
   const loadAdminData = useCallback(async () => {
     try {
-      const [ov, us, rep, lg] = await Promise.all([
+      const [ov, us, rep, lg, integ] = await Promise.all([
         apiFetch<any>('/api/admin/overview'),
         apiFetch<any>('/api/admin/users'),
         apiFetch<any>('/api/admin/reports'),
         apiFetch<any>('/api/admin/logs'),
+        apiFetch<any>('/api/auth/integrations-status').catch(() => null),
       ]);
       setMetrics(ov?.metrics || null);
+      if (integ) {
+        setCloudinaryStatus({
+          configured: Boolean(integ.cloudinaryConfigured),
+          cloudName: integ.cloudinaryCloudName || null,
+        });
+      }
       setUsers(Array.isArray(us?.users) ? us.users : []);
       setReports(Array.isArray(rep?.reports) ? rep.reports : []);
       setLogs(Array.isArray(lg?.logs) ? lg.logs : []);
@@ -174,22 +182,45 @@ export const AdminDashboardView: React.FC = () => {
       )}
 
       {tab === 'overview' && metrics && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            { label: 'Total Users', value: metrics.totalUsers || 0 },
-            { label: 'Published Posts', value: metrics.totalPosts || 0 },
-            { label: 'Shorts & Views', value: `${metrics.totalReels || 0} / ${formatCompactCount(metrics.totalReelViews || 0)}` },
-            { label: 'Open Reports', value: metrics.openReports || 0 },
-            { label: 'Messages Sent', value: metrics.totalMessages || 0 },
-            { label: 'Total Likes', value: metrics.totalLikes || 0 },
-            { label: 'Live Streams', value: metrics.activeLives || 0 },
-            { label: 'Media Storage', value: `${((metrics.storageBytes || 0) / (1024 * 1024)).toFixed(2)} MB` },
-          ].map((m) => (
-            <div key={m.label} className="rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-4">
-              <p className="text-xs text-[#5A5F72] dark:text-[#9699A5]">{m.label}</p>
-              <p className="mt-1.5 text-xl font-display font-bold tabular-nums">{m.value}</p>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { label: 'Total Users', value: metrics.totalUsers || 0 },
+              { label: 'Published Posts', value: metrics.totalPosts || 0 },
+              { label: 'Shorts & Views', value: `${metrics.totalReels || 0} / ${formatCompactCount(metrics.totalReelViews || 0)}` },
+              { label: 'Open Reports', value: metrics.openReports || 0 },
+              { label: 'Messages Sent', value: metrics.totalMessages || 0 },
+              { label: 'Total Likes', value: metrics.totalLikes || 0 },
+              { label: 'Live Streams', value: metrics.activeLives || 0 },
+              { label: 'Media Storage', value: `${((metrics.storageBytes || 0) / (1024 * 1024)).toFixed(2)} MB` },
+            ].map((m) => (
+              <div key={m.label} className="rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-4">
+                <p className="text-xs text-[#5A5F72] dark:text-[#9699A5]">{m.label}</p>
+                <p className="mt-1.5 text-xl font-display font-bold tabular-nums">{m.value}</p>
+              </div>
+            ))}
+          </div>
+          {cloudinaryStatus && (
+            <div className="rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <p className="font-semibold">Cloudinary Media Storage</p>
+                <p className="text-[#5A5F72] dark:text-[#9699A5]">
+                  {cloudinaryStatus.configured
+                    ? `Connected to cloud "${cloudinaryStatus.cloudName}" for signed direct image, video, and audio uploads.`
+                    : 'Pending credentials: set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in wrangler.jsonc or Secrets.'}
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full font-medium ${
+                  cloudinaryStatus.configured
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : 'bg-amber-500/15 text-amber-500'
+                }`}
+              >
+                {cloudinaryStatus.configured ? 'Connected' : 'Pending Setup'}
+              </span>
             </div>
-          ))}
+          )}
         </div>
       )}
 

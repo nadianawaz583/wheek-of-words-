@@ -4,22 +4,26 @@
 
 - **Frontend (Web & Installable PWA)**: React 19, Vite, TypeScript, Tailwind CSS v4 (`@custom-variant dark`), `vite-plugin-pwa`, Lucide icons, with React Error Boundaries isolating every route, drawer, and overlay.
 - **Cloudflare Workers Backend (`worker/`)**:
-  - **Hono.js (`worker/index.ts` & `worker/routes/*`)**: Full-stack REST API (`/api/*`) and media serving (`/uploads/:key`) running on Cloudflare Workers alongside Vite Static Assets (`ASSETS` binding with `not_found_handling: "single-page-application"` and `run_worker_first` for `/api/*`, `/uploads/*`, `/ws`).
-  - **Cloudflare D1 (`migrations/0001_initial_schema.sql`)**: Persistent SQLite database (`DB` binding) covering all 29 core social tables plus chunked D1 media storage (`media_files` & `media_chunks`, 512 KB chunks up to 8 MB per upload — R2 intentionally omitted for now).
+  - **Hono.js (`worker/index.ts` & `worker/routes/*`)**: Full-stack REST API (`/api/*`) running on Cloudflare Workers alongside Vite Static Assets (`ASSETS` binding with `not_found_handling: "single-page-application"` and `run_worker_first` for `/api/*`, `/uploads/*`, `/ws`).
+  - **Cloudflare D1 (`migrations/0001_initial_schema.sql`)**: Persistent SQLite database (`DB` binding) covering all 29 core social tables plus media asset metadata tracking (`media_files`).
+  - **Cloudinary Media Storage (`worker/routes/mediaRoutes.ts` & `src/lib/cloudinary.ts`)**: All uploaded images, videos, voice notes, and attachments upload to **Cloudinary** via the official two-step signed upload flow (authenticated Hono endpoint `/api/media/signature` signs SHA-1 upload parameters server-side; React uploads directly to `https://api.cloudinary.com/v1_1/{cloudName}/{resourceType}/upload`, plus server-proxied fallback at `/api/upload`), with `f_auto,q_auto` optimization on delivery URLs.
   - **Cloudflare Durable Objects (`worker/realtimeHub.ts`)**: `RealtimeHub` SQLite-backed Durable Object powering `/ws` WebSockets for presence, typing indicators, live stream viewers/reactions, direct/group messaging fanout, notifications, and WebRTC call signaling.
-- **Local Node Server (`server.ts`)**: Express 4 + Node.js + `ws` + `node:sqlite` (`npm run dev` on port 3000) kept intact for local development.
+- **Local Node Server (`server.ts`)**: Express 4 + Node.js + `ws` + `node:sqlite` (`npm run dev` on port 3000) kept intact for local development with matching Cloudinary upload routes.
 - **Cloud PostgreSQL / Supabase Migration**: Existing 29-table schema, RLS policies, and helpers in `supabase/migrations/001_initial_schema.sql` and `src/lib/supabase.ts` remain untouched.
 - **Native Mobile Companion**: Expo / React Native structure in `mobile/` sharing the same REST/WebSocket contract.
 
-## Deploying to Cloudflare (Hono + D1 + Durable Objects)
+## Deploying to Cloudflare (Hono + D1 + Cloudinary + Durable Objects)
 
-### 1. Provision D1 Database (One-Time Setup)
+### 1. Provision D1 Database & Configure Cloudinary (One-Time Setup)
 1. Authenticate Wrangler with your Cloudflare account:
    `npx wrangler login`
 2. Create the D1 database:
    `npx wrangler d1 create wheel-of-words-db`
 3. Copy the returned `database_id` into `wrangler.jsonc` under `d1_databases[0].database_id`.
-4. (Optional but recommended) Set production secrets:
+4. Add your Cloudinary account variables:
+   - Placeholders `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CLOUDINARY_FOLDER` are defined in `wrangler.jsonc` under `"vars"`.
+   - For security in Git repositories, keep `CLOUDINARY_CLOUD_NAME` and `CLOUDINARY_FOLDER` in `wrangler.jsonc` `"vars"`, and set `CLOUDINARY_API_SECRET` (and optionally `CLOUDINARY_API_KEY`) as encrypted Worker secrets (`npx wrangler secret put CLOUDINARY_API_SECRET`, `npx wrangler secret put CLOUDINARY_API_KEY`) and in `.dev.vars` locally.
+5. (Optional but recommended) Set auth/admin secrets:
    - `npx wrangler secret put SESSION_SECRET`
    - `npx wrangler secret put ADMIN_PASSCODE`
    (If omitted, `SESSION_SECRET` auto-generates and persists in D1, and an admin can be claimed once via the UI when no admin exists yet.)
