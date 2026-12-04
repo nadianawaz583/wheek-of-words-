@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Env } from './types.ts';
+import { ensureD1Schema } from './dbBootstrap.ts';
 import { extractTokenFromHeaders, verifySessionToken, type RealtimePushCommand } from './auth.ts';
 
 interface SocketMeta {
@@ -105,6 +106,9 @@ export class RealtimeHub implements DurableObject {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (this.env.DB) {
+      await ensureD1Schema(this.env.DB);
+    }
     const url = new URL(request.url);
 
     // Internal HTTP endpoint called only inside Worker (never exposed on public router)

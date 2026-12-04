@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { HonoEnv } from './types.ts';
+import { ensureD1Schema, resetD1SchemaCache } from './dbBootstrap.ts';
 import { authRoutes } from './routes/authRoutes.ts';
 import { mediaRoutes } from './routes/mediaRoutes.ts';
 import { socialRoutes } from './routes/socialRoutes.ts';
@@ -12,11 +13,31 @@ const app = new Hono<HonoEnv>();
 
 app.onError((err, c) => {
   console.error('Worker API error:', err);
+  if (String(err?.message || '').includes('no such table')) {
+    resetD1SchemaCache();
+  }
   if (c.req.path.startsWith('/api/') || c.req.path.startsWith('/uploads/')) {
     return c.json({ error: err?.message || 'Internal server error' }, 500);
   }
   return c.text('Something went wrong. Please refresh the page.', 500);
 });
+
+async function ensureDbMiddleware(c: any, next: () => Promise<void>) {
+  if (!c.env.DB) {
+    return c.json(
+      {
+        error: 'Cloudflare D1 database binding (DB) is not configured. Attach a D1 database in wrangler.jsonc or Cloudflare Dashboard.',
+      },
+      503,
+    );
+  }
+  await ensureD1Schema(c.env.DB);
+  await next();
+}
+
+app.use('/api/*', ensureDbMiddleware);
+app.use('/uploads/*', ensureDbMiddleware);
+app.use('/ws', ensureDbMiddleware);
 
 app.get('/api/health', async (c) => {
   try {
@@ -31,7 +52,7 @@ app.get('/api/health', async (c) => {
   }
 });
 
-// Mount API & D1 Media Routes
+// Mount API & Media Routes
 app.route('/api/auth', authRoutes);
 app.route('/api/admin', adminRoutes);
 app.route('/api', socialRoutes);
