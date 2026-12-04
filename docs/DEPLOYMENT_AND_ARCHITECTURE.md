@@ -3,18 +3,49 @@
 ## Architecture Overview
 
 - **Frontend (Web & Installable PWA)**: React 19, TypeScript, Tailwind CSS v4 (`@custom-variant dark`), `vite-plugin-pwa`, Lucide icons.
-- **Full-Stack Server**: Express 4 + Node.js (`server.ts`) + WebSocket (`ws` on `/ws`) + persistent SQLite (`node:sqlite` at `data/wheelofwords.db`) + local media disk storage (`/uploads/`).
+- **Cloudflare Edge Deployment (`wrangler.jsonc` & `worker/`)**:
+  - **Static Assets**: `dist/` served at edge with `not_found_handling: "single-page-application"` and `run_worker_first` for `/api/*`, `/uploads/*`, and `/ws`.
+  - **Cloudflare Worker API (`worker/index.ts`)**: Pure Web-Standard fetch router with `nodejs_compat`.
+  - **Cloudflare D1 Database (`DB`)**: Serverless SQLite managed via `migrations/0001_initial_schema.sql`.
+  - **Cloudflare R2 Object Storage (`MEDIA_BUCKET`)**: Stores and streams uploaded photos, videos, voice notes, and documents via `/api/upload` and `/uploads/:key`.
+  - **Cloudflare Durable Objects (`RealtimeHub`)**: WebSocket Hibernation server (`new_sqlite_classes`, free-plan compatible) powering real-time messaging, presence, live streams, notifications, and WebRTC signaling.
+- **Node.js Preview Server**: Express 4 + Node.js (`server.ts`) + WebSocket (`ws`) + SQLite (`node:sqlite`) for local preview environments.
 - **Cloud PostgreSQL / Supabase Migration**: Complete 29-table schema, RLS policies, indexes, and constraints in `supabase/migrations/001_initial_schema.sql`.
 - **Native Mobile Companion**: Expo / React Native structure in `mobile/` sharing the exact REST/WebSocket contract.
 
-## Running Locally & Deploying
+## Deploying to Cloudflare Workers
 
-1. Copy `.env.example` to `.env` and fill in optional integration keys (`SESSION_SECRET`, `ADMIN_PASSCODE`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GOOGLE_CLIENT_ID`, `VITE_FCM_VAPID_KEY`, `TURN_SERVER_URL`).
+### Option A: One-Command CLI Deploy (Automatic D1 & R2 Provisioning)
+1. Authenticate Wrangler with your Cloudflare account:
+   `npx wrangler login`
+2. Build & deploy (Wrangler automatically provisions the `wheel-of-words-db` D1 database and `wheel-of-words-media` R2 bucket defined in `wrangler.jsonc`):
+   `npm run deploy`
+3. Apply the D1 database schema & public showcase seed:
+   `npm run cf:migrate:remote`
+4. Set production secrets (copy `.dev.vars.example` to `.dev.vars` for local testing):
+   `npx wrangler secret put SESSION_SECRET`
+   `npx wrangler secret put ADMIN_PASSCODE`
+
+### Option B: Cloudflare Workers Builds (GitHub Integration)
+1. Push this repository to GitHub (`git remote add origin <repo-url> && git push -u origin main`).
+2. In Cloudflare Dashboard -> **Workers & Pages** -> **Create application** -> **Import a repository**, connect your GitHub repository.
+3. Set:
+   - **Worker name**: `wheel-of-words` (matches `name` in `wrangler.jsonc`)
+   - **Build command**: `npm run build`
+   - **Deploy command**: `npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`
+4. Add `SESSION_SECRET` and `ADMIN_PASSCODE` under **Settings -> Variables and Secrets**.
+
+### Option C: GitHub Actions (`.github/workflows/deploy-cloudflare.yml`)
+Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to **GitHub Repository Settings -> Secrets and variables -> Actions**. Pushing to `main` automatically lints, builds, applies D1 migrations, and deploys to Cloudflare Workers.
+
+## Running Locally
+
+1. Copy `.env.example` to `.env` (for Node server) or `.dev.vars.example` to `.dev.vars` (for Wrangler).
 2. Install dependencies: `npm install`
-3. Development server (port 3000): `npm run dev`
-4. Production build & launch:
-   - `npm run build`
-   - `NODE_ENV=production npm start`
+3. Node development server (port 3000): `npm run dev`
+4. Cloudflare local edge simulation:
+   - `npm run cf:migrate:local`
+   - `npm run cf:dev`
 
 ## Feature Implementation Checklist
 

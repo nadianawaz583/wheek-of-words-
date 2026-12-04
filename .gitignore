@@ -1,8 +1,15 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+.wrangler/
+.aistudio/
+data/
+uploads/
 .DS_Store
 *.log
 .env*
 !.env.example
+.dev.vars*
+!.dev.vars.example
