@@ -37,13 +37,28 @@ export const CallOverlay: React.FC = () => {
     return () => window.clearInterval(iv);
   }, [callState]);
 
+  useEffect(() => {
+    return () => {
+      pcRef.current?.close();
+      pcRef.current = null;
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    };
+  }, []);
+
   const setupPeerConnection = async (callType: 'audio' | 'video', targetId: string, callId: string) => {
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('Voice and video calling is not supported in this browser.');
+    }
     const pc = new RTCPeerConnection({
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
     });
     pcRef.current = pc;
 
     try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Media devices unavailable');
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: callType === 'video',
@@ -84,17 +99,22 @@ export const CallOverlay: React.FC = () => {
     setCallState('ringing_out');
 
     (async () => {
-      const pc = await setupPeerConnection(outgoingCallTarget.callType, outgoingCallTarget.userId, callId);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      wsSend({
-        type: 'call:offer',
-        callId,
-        targetUserId: outgoingCallTarget.userId,
-        conversationId: outgoingCallTarget.conversationId,
-        callType: outgoingCallTarget.callType,
-        offer,
-      });
+      try {
+        const pc = await setupPeerConnection(outgoingCallTarget.callType, outgoingCallTarget.userId, callId);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        wsSend({
+          type: 'call:offer',
+          callId,
+          targetUserId: outgoingCallTarget.userId,
+          conversationId: outgoingCallTarget.conversationId,
+          callType: outgoingCallTarget.callType,
+          offer,
+        });
+      } catch (err: any) {
+        showToast(err?.message || 'Could not start call', 'error');
+        cleanupPeer();
+      }
     })();
   }, [outgoingCallTarget, user]);
 
@@ -111,13 +131,18 @@ export const CallOverlay: React.FC = () => {
   useEffect(() => {
     return subscribeWs(async (msg) => {
       if (!activeCallIdRef.current || msg.callId !== activeCallIdRef.current) return;
-      if (msg.type === 'call:answer' && pcRef.current) {
-        await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.answer));
-        setCallState('active');
-      } else if (msg.type === 'call:ice' && pcRef.current && msg.candidate) {
-        await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
-      } else if (msg.type === 'call:reject' || msg.type === 'call:hangup') {
-        showToast(msg.type === 'call:reject' ? 'Call declined' : 'Call ended', 'info');
+      try {
+        if (msg.type === 'call:answer' && pcRef.current) {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.answer));
+          setCallState('active');
+        } else if (msg.type === 'call:ice' && pcRef.current && msg.candidate) {
+          await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        } else if (msg.type === 'call:reject' || msg.type === 'call:hangup') {
+          showToast(msg.type === 'call:reject' ? 'Call declined' : 'Call ended', 'info');
+          cleanupPeer();
+        }
+      } catch {
+        showToast('Call connection failed', 'error');
         cleanupPeer();
       }
     });
@@ -125,17 +150,22 @@ export const CallOverlay: React.FC = () => {
 
   const handleAccept = async () => {
     if (!incomingCall) return;
-    const pc = await setupPeerConnection(incomingCall.callType, incomingCall.fromUserId, incomingCall.callId);
-    await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.offer));
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    wsSend({
-      type: 'call:answer',
-      callId: incomingCall.callId,
-      targetUserId: incomingCall.fromUserId,
-      answer,
-    });
-    setCallState('active');
+    try {
+      const pc = await setupPeerConnection(incomingCall.callType, incomingCall.fromUserId, incomingCall.callId);
+      await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      wsSend({
+        type: 'call:answer',
+        callId: incomingCall.callId,
+        targetUserId: incomingCall.fromUserId,
+        answer,
+      });
+      setCallState('active');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not answer call', 'error');
+      cleanupPeer();
+    }
   };
 
   const handleReject = () => {

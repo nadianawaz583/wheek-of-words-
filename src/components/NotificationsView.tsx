@@ -33,20 +33,28 @@ export const NotificationsView: React.FC = () => {
   }
 
   const handleFollowRequestResponse = async (actorId: string, accept: boolean) => {
-    await apiFetch(`/api/follow-requests/${actorId}/respond`, {
-      method: 'POST',
-      body: JSON.stringify({ accept }),
-    });
-    showToast(accept ? 'Follow request accepted' : 'Request declined', 'info');
+    try {
+      await apiFetch(`/api/follow-requests/${actorId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      });
+      showToast(accept ? 'Follow request accepted' : 'Request declined', 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update follow request', 'error');
+    }
   };
 
   const requestPushPermission = async () => {
-    if (!('Notification' in window)) {
+    if (typeof Notification === 'undefined') {
       showToast('Browser notifications not supported here.', 'error');
       return;
     }
-    const perm = await Notification.requestPermission();
-    showToast(perm === 'granted' ? 'Desktop push alerts enabled!' : 'Permission declined', perm === 'granted' ? 'success' : 'info');
+    try {
+      const perm = await Notification.requestPermission();
+      showToast(perm === 'granted' ? 'Desktop push alerts enabled!' : 'Permission declined', perm === 'granted' ? 'success' : 'info');
+    } catch {
+      showToast('Browser notifications are blocked in this preview.', 'info');
+    }
   };
 
   return (

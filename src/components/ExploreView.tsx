@@ -18,9 +18,11 @@ export const ExploreView: React.FC = () => {
   const [sounds, setSounds] = useState<{ name: string; uses: number; plays: number }[]>([]);
   const [lives, setLives] = useState<LiveStreamItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadExplore = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const params = new URLSearchParams();
       if (query.trim()) params.set('q', query.trim());
@@ -29,13 +31,13 @@ export const ExploreView: React.FC = () => {
         apiFetch<any>(`/api/explore?${params.toString()}`),
         apiFetch<{ streams: LiveStreamItem[] }>('/api/live'),
       ]);
-      setUsers(exp.users || []);
-      setHashtags(exp.hashtags || []);
-      setPosts(exp.posts || []);
-      setSounds(exp.trendingSounds || []);
-      setLives(liveRes.streams || []);
-    } catch {
-      // ignore
+      setUsers(Array.isArray(exp?.users) ? exp.users : []);
+      setHashtags(Array.isArray(exp?.hashtags) ? exp.hashtags : []);
+      setPosts(Array.isArray(exp?.posts) ? exp.posts : []);
+      setSounds(Array.isArray(exp?.trendingSounds) ? exp.trendingSounds : []);
+      setLives(Array.isArray(liveRes?.streams) ? liveRes.streams : []);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Could not load discovery results.');
     } finally {
       setLoading(false);
     }
@@ -111,7 +113,7 @@ export const ExploreView: React.FC = () => {
                       {stream.status === 'live' ? 'Live' : 'Replay'}
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono bg-black/50 px-2 py-0.5 rounded-lg">
-                      <Eye className="w-3 h-3" /> {formatCompactCount(stream.viewers_count || stream.peak_viewers)}
+                      <Eye className="w-3 h-3" /> {formatCompactCount(stream.viewers_count || stream.peak_viewers || 0)}
                     </span>
                   </div>
                   <div className="text-white">
@@ -138,14 +140,14 @@ export const ExploreView: React.FC = () => {
               onClick={() => openProfile(u.username)}
               className="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] hover:border-[#8B5CF6]/50 text-left transition-colors"
             >
-              <Avatar src={u.avatarUrl} name={u.displayName} size="md" />
+              <Avatar src={u.avatarUrl} name={u.displayName || u.username || 'Creator'} size="md" />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1 text-sm font-semibold truncate">
-                  {u.displayName}
+                  {u.displayName || u.username || 'Creator'}
                   {u.isVerified && <VerifiedBadge />}
                 </div>
                 <p className="text-xs text-[#5A5F72] dark:text-[#9699A5] truncate">
-                  @{u.username} · {formatCompactCount(u.followersCount)} followers
+                  @{u.username} · {formatCompactCount(u.followersCount || 0)} followers
                 </p>
               </div>
             </button>
@@ -204,6 +206,14 @@ export const ExploreView: React.FC = () => {
         </h3>
         {loading ? (
           <div className="h-64 rounded-3xl bg-white dark:bg-[#111318] animate-pulse" />
+        ) : loadError && posts.length === 0 ? (
+          <EmptyState
+            icon={<Search className="w-6 h-6" />}
+            title="Could not load discovery"
+            description={loadError}
+            actionLabel="Retry"
+            onAction={() => void loadExplore()}
+          />
         ) : posts.length === 0 ? (
           <EmptyState
             icon={<Search className="w-6 h-6" />}

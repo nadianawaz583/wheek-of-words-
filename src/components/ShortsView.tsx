@@ -35,6 +35,7 @@ export const ShortsView: React.FC = () => {
   const [muted, setMuted] = useState(true);
   const [paused, setPaused] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
@@ -52,9 +53,14 @@ export const ShortsView: React.FC = () => {
 
   const loadReels = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await apiFetch<{ reels: ReelItem[] }>('/api/reels');
-      setReels(res.reels || []);
+      const list = Array.isArray(res?.reels) ? res.reels : [];
+      setReels(list);
+      setActiveIdx((idx) => (list.length === 0 ? 0 : Math.min(idx, list.length - 1)));
+    } catch (err: any) {
+      setLoadError(err?.message || 'Could not load Shorts right now.');
     } finally {
       setLoading(false);
     }
@@ -64,7 +70,7 @@ export const ShortsView: React.FC = () => {
     void loadReels();
   }, [loadReels]);
 
-  const current = reels[activeIdx] || null;
+  const current = reels[activeIdx] || reels[0] || null;
 
   useEffect(() => {
     if (!current) return;
@@ -90,8 +96,12 @@ export const ShortsView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/api/reels/${current.id}/like`, { method: 'POST' });
-    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, isLiked: res.liked, likesCount: res.likesCount } : r)));
+    try {
+      const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/api/reels/${current.id}/like`, { method: 'POST' });
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, isLiked: res.liked, likesCount: res.likesCount } : r)));
+    } catch (err: any) {
+      showToast(err?.message || 'Could not like Short', 'error');
+    }
   };
 
   const handleSave = async () => {
@@ -100,9 +110,13 @@ export const ShortsView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    const res = await apiFetch<{ saved: boolean }>(`/api/reels/${current.id}/save`, { method: 'POST' });
-    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, isSaved: res.saved } : r)));
-    showToast(res.saved ? 'Short saved' : 'Removed from saved', 'info');
+    try {
+      const res = await apiFetch<{ saved: boolean }>(`/api/reels/${current.id}/save`, { method: 'POST' });
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, isSaved: res.saved } : r)));
+      showToast(res.saved ? 'Short saved' : 'Removed from saved', 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save Short', 'error');
+    }
   };
 
   const handleRepost = async () => {
@@ -111,16 +125,24 @@ export const ShortsView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    const res = await apiFetch<{ repostsCount: number }>(`/api/reels/${current.id}/repost`, { method: 'POST' });
-    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, repostsCount: res.repostsCount } : r)));
-    showToast('Reposted Short!', 'success');
+    try {
+      const res = await apiFetch<{ repostsCount: number }>(`/api/reels/${current.id}/repost`, { method: 'POST' });
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, repostsCount: res.repostsCount } : r)));
+      showToast('Reposted Short!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not repost Short', 'error');
+    }
   };
 
   const openComments = async () => {
     if (!current) return;
     setCommentsOpen(true);
-    const res = await apiFetch<{ comments: any[] }>(`/api/reels/${current.id}/comments`);
-    setComments(res.comments || []);
+    try {
+      const res = await apiFetch<{ comments: any[] }>(`/api/reels/${current.id}/comments`);
+      setComments(Array.isArray(res?.comments) ? res.comments : []);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not load comments', 'error');
+    }
   };
 
   const submitComment = async (e: React.FormEvent) => {
@@ -130,14 +152,18 @@ export const ShortsView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/reels/${current.id}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ body: commentBody.trim() }),
-    });
-    setCommentBody('');
-    const res = await apiFetch<{ comments: any[] }>(`/api/reels/${current.id}/comments`);
-    setComments(res.comments || []);
-    setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, commentsCount: r.commentsCount + 1 } : r)));
+    try {
+      await apiFetch(`/api/reels/${current.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: commentBody.trim() }),
+      });
+      setCommentBody('');
+      const res = await apiFetch<{ comments: any[] }>(`/api/reels/${current.id}/comments`);
+      setComments(Array.isArray(res?.comments) ? res.comments : []);
+      setReels((prev) => prev.map((r) => (r.id === current.id ? { ...r, commentsCount: r.commentsCount + 1 } : r)));
+    } catch (err: any) {
+      showToast(err?.message || 'Could not post comment', 'error');
+    }
   };
 
   const handleUploadShort = async (e: React.FormEvent) => {
@@ -171,7 +197,7 @@ export const ShortsView: React.FC = () => {
       setActiveIdx(0);
       showToast('Short video published!', 'success');
     } catch (err: any) {
-      showToast(err.message || 'Upload failed', 'error');
+      showToast(err?.message || 'Upload failed', 'error');
     } finally {
       setUploading(false);
     }
@@ -179,6 +205,18 @@ export const ShortsView: React.FC = () => {
 
   if (loading) {
     return <div className="h-[75vh] max-w-md mx-auto rounded-3xl bg-white dark:bg-[#111318] animate-pulse" />;
+  }
+
+  if (loadError && !current) {
+    return (
+      <EmptyState
+        icon={<Play className="w-6 h-6" />}
+        title="Could not load Shorts"
+        description={loadError}
+        actionLabel="Retry"
+        onAction={() => void loadReels()}
+      />
+    );
   }
 
   if (!current) {
@@ -312,16 +350,20 @@ export const ShortsView: React.FC = () => {
         <div className="absolute inset-x-0 bottom-0 p-4 pt-16 bg-gradient-to-t from-black/90 via-black/50 to-transparent text-white pr-16">
           <button
             type="button"
-            onClick={() => openProfile(current.author.username)}
+            onClick={() => current.author?.username && openProfile(current.author.username)}
             className="flex items-center gap-2.5 text-left mb-2"
           >
-            <Avatar src={current.author.avatarUrl} name={current.author.displayName} size="sm" />
+            <Avatar
+              src={current.author?.avatarUrl || ''}
+              name={current.author?.displayName || current.author?.username || 'Creator'}
+              size="sm"
+            />
             <div>
               <div className="flex items-center gap-1 text-sm font-semibold">
-                {current.author.displayName}
-                {current.author.isVerified && <VerifiedBadge />}
+                {current.author?.displayName || current.author?.username || 'Creator'}
+                {current.author?.isVerified && <VerifiedBadge />}
               </div>
-              <p className="text-xs text-white/70">@{current.author.username} · {formatCompactCount(current.viewsCount)} views</p>
+              <p className="text-xs text-white/70">@{current.author?.username || 'creator'} · {formatCompactCount(current.viewsCount || 0)} views</p>
             </div>
           </button>
 
@@ -361,7 +403,7 @@ export const ShortsView: React.FC = () => {
       {/* Comments Drawer */}
       {commentsOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111318] border border-white/10 p-5 space-y-4">
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-display font-bold">Comments ({comments.length})</h3>
               <button type="button" onClick={() => setCommentsOpen(false)}>
@@ -374,10 +416,10 @@ export const ShortsView: React.FC = () => {
               ) : (
                 comments.map((c) => (
                   <div key={c.id} className="flex items-start gap-2.5">
-                    <Avatar src={c.avatar_url} name={c.display_name} size="xs" />
+                    <Avatar src={c.avatar_url} name={c.display_name || c.username} size="xs" />
                     <div className="text-xs">
                       <span className="font-semibold">@{c.username}</span>
-                      <p className="mt-0.5 text-white/90">{c.body}</p>
+                      <p className="mt-0.5 text-[#090B10] dark:text-white/90">{c.body}</p>
                     </div>
                   </div>
                 ))
@@ -389,7 +431,7 @@ export const ShortsView: React.FC = () => {
                 value={commentBody}
                 onChange={(e) => setCommentBody(e.target.value)}
                 placeholder="Write a comment..."
-                className="flex-1 rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-white/10 px-3.5 py-2 text-xs"
+                className="flex-1 rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-black/10 dark:border-white/10 px-3.5 py-2 text-xs"
               />
               <button type="submit" className="px-4 py-2 rounded-xl bg-[#8B5CF6] text-white text-xs font-medium">
                 Send

@@ -82,6 +82,14 @@ export const CameraStudioView: React.FC = () => {
   const presetObj = FILTER_PRESETS.find((f) => f.id === activePreset) || FILTER_PRESETS[0];
   const computedFilterCss = presetObj.css(brightness, contrast, saturation, blur);
 
+  useEffect(() => {
+    return () => {
+      if (capturedVideoUrl && capturedVideoUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(capturedVideoUrl);
+      }
+    };
+  }, [capturedVideoUrl]);
+
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -91,6 +99,11 @@ export const CameraStudioView: React.FC = () => {
   const startCamera = async (mode: 'user' | 'environment' = facingMode) => {
     setCameraError('');
     stopCamera();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access unavailable in this browser/context. You can upload a photo or video below to use all filters & editing tools.');
+      setCameraActive(false);
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: mode, width: { ideal: 1080 }, height: { ideal: 1440 } },
@@ -166,25 +179,33 @@ export const CameraStudioView: React.FC = () => {
 
   const handleToggleRecord = () => {
     if (!streamRef.current) return;
+    if (typeof MediaRecorder === 'undefined') {
+      showToast('Video recording is not supported in this browser.', 'error');
+      return;
+    }
     if (recording && recorderRef.current) {
       recorderRef.current.stop();
       setRecording(false);
       return;
     }
     chunksRef.current = [];
-    const rec = new MediaRecorder(streamRef.current);
-    rec.ondataavailable = (ev) => {
-      if (ev.data.size > 0) chunksRef.current.push(ev.data);
-    };
-    rec.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: 'video/webm' });
-      setCapturedVideoBlob(blob);
-      setCapturedVideoUrl(URL.createObjectURL(blob));
-      setCapturedImageUrl(null);
-    };
-    recorderRef.current = rec;
-    rec.start();
-    setRecording(true);
+    try {
+      const rec = new MediaRecorder(streamRef.current);
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: 'video/webm' });
+        setCapturedVideoBlob(blob);
+        setCapturedVideoUrl(URL.createObjectURL(blob));
+        setCapturedImageUrl(null);
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      showToast('Unable to start video recording.', 'error');
+    }
   };
 
   const handleFileUpload = (file: File | null) => {
@@ -200,6 +221,9 @@ export const CameraStudioView: React.FC = () => {
         setCapturedVideoBlob(null);
         setCapturedVideoUrl(null);
       };
+      reader.onerror = () => {
+        showToast('Could not read the selected image file.', 'error');
+      };
       reader.readAsDataURL(file);
     }
   };
@@ -208,6 +232,7 @@ export const CameraStudioView: React.FC = () => {
     if (!drawEnabled || !drawCanvasRef.current) return;
     const canvas = drawCanvasRef.current;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
     const ctx = canvas.getContext('2d');
@@ -231,9 +256,10 @@ export const CameraStudioView: React.FC = () => {
   const renderFinalImageBlob = async (): Promise<Blob | null> => {
     if (!capturedImageUrl) return null;
     const img = new Image();
-    img.src = capturedImageUrl;
-    await new Promise((resolve) => {
-      img.onload = resolve;
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Could not decode captured image'));
+      img.src = capturedImageUrl;
     });
 
     const out = document.createElement('canvas');
@@ -242,7 +268,8 @@ export const CameraStudioView: React.FC = () => {
     const h = cropSquare ? sizeBase : rotation % 180 === 0 ? img.height : img.width;
     out.width = w;
     out.height = h;
-    const ctx = out.getContext('2d')!;
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
 
     ctx.save();
     ctx.filter = computedFilterCss;

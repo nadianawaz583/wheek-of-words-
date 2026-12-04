@@ -94,7 +94,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshNotifications = useCallback(async () => {
     try {
       const data = await apiFetch<{ notifications: NotificationItem[] }>('/api/notifications');
-      setNotifications(data.notifications || []);
+      setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
     } catch {
       // Guest or offline
     }
@@ -103,8 +103,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshUser = useCallback(async () => {
     try {
       const data = await apiFetch<{ user: UserProfile | null }>('/api/auth/me');
-      setUser(data.user);
-      if (data.user?.settings?.theme) {
+      setUser(data?.user ?? null);
+      if (data?.user?.settings?.theme === 'light' || data?.user?.settings?.theme === 'dark') {
         setTheme(data.user.settings.theme);
       }
     } catch {
@@ -126,69 +126,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [user, refreshNotifications]);
 
-  // Real-time WebSocket connection
+  // Real-time WebSocket connection with safe constructor & backoff
   useEffect(() => {
     let closed = false;
     let reconnectTimer: number | undefined;
+    let attempt = 0;
 
     const connect = () => {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const wsUrl = `${proto}//${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-      const sock = new WebSocket(wsUrl);
-      wsRef.current = sock;
+      if (closed || typeof WebSocket === 'undefined') return;
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const token = getAuthToken();
+        const wsUrl = `${proto}//${window.location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+        const sock = new WebSocket(wsUrl);
+        wsRef.current = sock;
 
-      sock.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === 'ws:connected' && Array.isArray(msg.onlineUsers)) {
-            setOnlineUsers(new Set(msg.onlineUsers));
-          } else if (msg.type === 'presence:update') {
-            setOnlineUsers((prev) => {
-              const next = new Set(prev);
-              if (msg.online) next.add(msg.userId);
-              else next.delete(msg.userId);
-              return next;
-            });
-          } else if (msg.type === 'notification:new' && msg.notification) {
-            setNotifications((prev) => [msg.notification, ...prev]);
-          } else if (msg.type === 'call:offer') {
-            setIncomingCall({
-              callId: msg.callId,
-              fromUserId: msg.fromUserId,
-              callType: msg.callType === 'video' ? 'video' : 'audio',
-              offer: msg.offer,
-              conversationId: msg.conversationId,
-              caller: msg.caller,
-            });
+        sock.onopen = () => {
+          attempt = 0;
+        };
+
+        sock.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'ws:connected' && Array.isArray(msg.onlineUsers)) {
+              setOnlineUsers(new Set(msg.onlineUsers));
+            } else if (msg.type === 'presence:update' && msg.userId) {
+              setOnlineUsers((prev) => {
+                const next = new Set(prev);
+                if (msg.online) next.add(msg.userId);
+                else next.delete(msg.userId);
+                return next;
+              });
+            } else if (msg.type === 'notification:new' && msg.notification) {
+              setNotifications((prev) => [msg.notification, ...prev]);
+            } else if (msg.type === 'call:offer' && msg.callId && msg.fromUserId && msg.offer) {
+              setIncomingCall({
+                callId: msg.callId,
+                fromUserId: msg.fromUserId,
+                callType: msg.callType === 'video' ? 'video' : 'audio',
+                offer: msg.offer,
+                conversationId: msg.conversationId,
+                caller: msg.caller,
+              });
+            }
+
+            for (const listener of listenersRef.current) {
+              try {
+                listener(msg);
+              } catch {
+                // Keep other listeners alive
+              }
+            }
+          } catch {
+            // ignore malformed frame
           }
+        };
 
-          for (const listener of listenersRef.current) {
-            listener(msg);
+        sock.onerror = () => {
+          // Handled via onclose reconnect
+        };
+
+        sock.onclose = () => {
+          if (!closed) {
+            attempt += 1;
+            const delay = Math.min(15000, 2500 * attempt);
+            reconnectTimer = window.setTimeout(connect, delay);
           }
-        } catch {
-          // ignore
-        }
-      };
-
-      sock.onclose = () => {
+        };
+      } catch {
         if (!closed) {
-          reconnectTimer = window.setTimeout(connect, 2500);
+          attempt += 1;
+          const delay = Math.min(15000, 2500 * attempt);
+          reconnectTimer = window.setTimeout(connect, delay);
         }
-      };
+      }
     };
 
     connect();
     return () => {
       closed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      wsRef.current?.close();
+      try {
+        wsRef.current?.close();
+      } catch {
+        // ignore
+      }
+      wsRef.current = null;
     };
   }, [user?.id]);
 
   const wsSend = useCallback((payload: Record<string, unknown>) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(payload));
+    try {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify(payload));
+      }
+    } catch {
+      // ignore send errors on closing sockets
     }
   }, []);
 
@@ -200,7 +234,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const logout = useCallback(async () => {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session even if request fails
+    }
     setAuthToken(null);
     setUser(null);
     setSection('feed');
@@ -213,14 +251,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const openConversation = useCallback((convId: string) => {
-    setActiveConversationId(convId);
+    setActiveConversationId(convId || null);
     setSection('messages');
   }, []);
 
   const markAllNotifsRead = useCallback(async () => {
-    await apiFetch('/api/notifications/read-all', { method: 'POST' });
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-  }, []);
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch (err: any) {
+      showToast(err?.message || 'Could not mark notifications as read', 'error');
+    }
+  }, [showToast]);
 
   const startCall = useCallback(
     (target: NonNullable<AppContextValue['outgoingCallTarget']>) => {
@@ -238,7 +280,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOutgoingCallTarget(null);
   }, []);
 
-  const unreadNotifsCount = notifications.filter((n) => !n.isRead).length;
+  const unreadNotifsCount = Array.isArray(notifications) ? notifications.filter((n) => !n.isRead).length : 0;
 
   return (
     <AppContext.Provider

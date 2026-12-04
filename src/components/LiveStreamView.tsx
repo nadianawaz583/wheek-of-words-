@@ -19,14 +19,34 @@ export const LiveStreamView: React.FC = () => {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Creative');
   const [isHosting, setIsHosting] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
 
+  useEffect(() => {
+    return () => {
+      try {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    };
+  }, []);
+
   const loadStreams = useCallback(async () => {
-    const res = await apiFetch<{ streams: LiveStreamItem[] }>('/api/live');
-    setStreams(res.streams || []);
+    setLoadError('');
+    try {
+      const res = await apiFetch<{ streams: LiveStreamItem[] }>('/api/live');
+      setStreams(Array.isArray(res?.streams) ? res.streams : []);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Could not load live streams.');
+    }
   }, []);
 
   useEffect(() => {
@@ -68,65 +88,79 @@ export const LiveStreamView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    const res = await apiFetch<{ id: string }>('/api/live', {
-      method: 'POST',
-      body: JSON.stringify({
-        title,
-        category,
-        thumbnailUrl: user.avatarUrl || '/src/assets/images/campfire_twilight_lake_1796320568751.jpg',
-      }),
-    });
-
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      mediaStreamRef.current = stream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-      recordedChunksRef.current = [];
-      const rec = new MediaRecorder(stream);
-      rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-      };
-      recorderRef.current = rec;
-      rec.start();
-    } catch {
-      // Audio/video hardware optional
-    }
+      const res = await apiFetch<{ id: string }>('/api/live', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          category,
+          thumbnailUrl: user.avatarUrl || '/src/assets/images/campfire_twilight_lake_1796320568751.jpg',
+        }),
+      });
 
-    setGoLiveOpen(false);
-    setTitle('');
-    setIsHosting(true);
-    await loadStreams();
-    const created = (await apiFetch<{ streams: LiveStreamItem[] }>('/api/live')).streams.find((s) => s.id === res.id);
-    if (created) setActiveStream(created);
-    showToast('You are LIVE! Followers notified.', 'success');
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          mediaStreamRef.current = stream;
+          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+          if (typeof MediaRecorder !== 'undefined') {
+            recordedChunksRef.current = [];
+            const rec = new MediaRecorder(stream);
+            rec.ondataavailable = (ev) => {
+              if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+            };
+            recorderRef.current = rec;
+            rec.start();
+          }
+        } catch {
+          // Audio/video hardware optional
+        }
+      }
+
+      setGoLiveOpen(false);
+      setTitle('');
+      setIsHosting(true);
+      await loadStreams();
+      const liveList = await apiFetch<{ streams: LiveStreamItem[] }>('/api/live');
+      const created = (liveList.streams || []).find((s) => s.id === res.id);
+      if (created) setActiveStream(created);
+      showToast('You are LIVE! Followers notified.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not start broadcast', 'error');
+    }
   };
 
   const handleEndBroadcast = async (saveAsReel: boolean) => {
     if (!activeStream) return;
     let recordingUrl = '';
-
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      await new Promise<void>((resolve) => {
-        recorderRef.current!.onstop = () => resolve();
-        recorderRef.current!.stop();
-      });
-      if (saveAsReel && recordedChunksRef.current.length > 0) {
-        const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
-        const up = await uploadMediaFile(blob, `live_replay_${Date.now()}.webm`);
-        recordingUrl = up.url;
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        await new Promise<void>((resolve) => {
+          recorderRef.current!.onstop = () => resolve();
+          recorderRef.current!.stop();
+        });
+        if (saveAsReel && recordedChunksRef.current.length > 0) {
+          const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+          const up = await uploadMediaFile(blob, `live_replay_${Date.now()}.webm`);
+          recordingUrl = up.url;
+        }
       }
-    }
-    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-    mediaStreamRef.current = null;
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
 
-    await apiFetch(`/api/live/${activeStream.id}/end`, {
-      method: 'POST',
-      body: JSON.stringify({ saveAsReel, recordingUrl }),
-    });
-    setIsHosting(false);
-    setActiveStream(null);
-    await loadStreams();
-    showToast(saveAsReel ? 'Stream ended & saved to Shorts!' : 'Stream ended', 'success');
+      await apiFetch(`/api/live/${activeStream.id}/end`, {
+        method: 'POST',
+        body: JSON.stringify({ saveAsReel, recordingUrl }),
+      });
+      setIsHosting(false);
+      setActiveStream(null);
+      await loadStreams();
+      showToast(saveAsReel ? 'Stream ended & saved to Shorts!' : 'Stream ended', 'success');
+    } catch (err: any) {
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      showToast(err?.message || 'Could not end broadcast cleanly', 'error');
+    }
   };
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -136,11 +170,15 @@ export const LiveStreamView: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/live/${activeStream.id}/chat`, {
-      method: 'POST',
-      body: JSON.stringify({ body: chatInput.trim() }),
-    });
-    setChatInput('');
+    try {
+      await apiFetch(`/api/live/${activeStream.id}/chat`, {
+        method: 'POST',
+        body: JSON.stringify({ body: chatInput.trim() }),
+      });
+      setChatInput('');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not send live chat message', 'error');
+    }
   };
 
   const handleReact = (emoji: string) => {
@@ -288,6 +326,14 @@ export const LiveStreamView: React.FC = () => {
             </form>
           </div>
         </div>
+      ) : loadError && streams.length === 0 ? (
+        <EmptyState
+          icon={<Video className="w-6 h-6" />}
+          title="Could not load live streams"
+          description={loadError}
+          actionLabel="Retry"
+          onAction={() => void loadStreams()}
+        />
       ) : streams.length === 0 ? (
         <EmptyState
           icon={<Video className="w-6 h-6" />}

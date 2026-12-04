@@ -20,6 +20,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { apiFetch } from './lib/api';
 import type { AppSection } from './types';
 import { Avatar, BrandMark, OfflineIndicator, PWAInstallButton, ThemeToggle, VerifiedBadge, formatCompactCount } from './components/DesignSystem';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthModal } from './components/AuthModal';
 import { FeedView } from './components/FeedView';
 import { ExploreView } from './components/ExploreView';
@@ -53,9 +54,9 @@ const RightDiscoveryRail: React.FC = () => {
   const loadRail = async () => {
     try {
       const [exp, liveRes] = await Promise.all([apiFetch<any>('/api/explore'), apiFetch<{ streams: any[] }>('/api/live')]);
-      setCreators((exp.users || []).filter((u: any) => u.id !== user?.id).slice(0, 4));
-      setTags((exp.hashtags || []).slice(0, 5));
-      setLiveCount((liveRes.streams || []).filter((s: any) => s.status === 'live').length);
+      setCreators((Array.isArray(exp?.users) ? exp.users : []).filter((u: any) => u && u.id !== user?.id).slice(0, 4));
+      setTags((Array.isArray(exp?.hashtags) ? exp.hashtags : []).slice(0, 5));
+      setLiveCount((Array.isArray(liveRes?.streams) ? liveRes.streams : []).filter((s: any) => s?.status === 'live').length);
     } catch {
       // ignore
     }
@@ -70,9 +71,13 @@ const RightDiscoveryRail: React.FC = () => {
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/profiles/${targetId}/follow`, { method: 'POST' });
-    showToast('Updated follow status', 'success');
-    void loadRail();
+    try {
+      await apiFetch(`/api/profiles/${targetId}/follow`, { method: 'POST' });
+      showToast('Updated follow status', 'success');
+      void loadRail();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update follow status', 'error');
+    }
   };
 
   return (
@@ -85,46 +90,54 @@ const RightDiscoveryRail: React.FC = () => {
           </button>
         </div>
         <div className="space-y-3">
-          {creators.map((c) => (
-            <div key={c.id} className="flex items-center justify-between gap-2.5">
-              <button type="button" onClick={() => openProfile(c.username)} className="flex items-center gap-2.5 min-w-0 text-left">
-                <Avatar src={c.avatarUrl} name={c.displayName} size="sm" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate flex items-center gap-1">
-                    {c.displayName}
-                    {c.isVerified && <VerifiedBadge />}
+          {creators.length === 0 ? (
+            <p className="text-xs text-[#5A5F72] dark:text-[#9699A5]">Discover creators in Search.</p>
+          ) : (
+            creators.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2.5">
+                <button type="button" onClick={() => openProfile(c.username)} className="flex items-center gap-2.5 min-w-0 text-left">
+                  <Avatar src={c.avatarUrl} name={c.displayName || c.username} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate flex items-center gap-1">
+                      {c.displayName || c.username}
+                      {c.isVerified && <VerifiedBadge />}
+                    </div>
+                    <p className="text-[11px] text-[#5A5F72] dark:text-[#9699A5] truncate">
+                      @{c.username} · {formatCompactCount(c.followersCount)}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-[#5A5F72] dark:text-[#9699A5] truncate">
-                    @{c.username} · {formatCompactCount(c.followersCount)}
-                  </p>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleQuickFollow(c.id)}
-                className="px-3 py-1.5 rounded-xl bg-[#8B5CF6]/15 hover:bg-[#8B5CF6] text-[#8B5CF6] dark:text-[#B9A5FF] hover:text-white text-xs font-medium transition-colors shrink-0"
-              >
-                Follow
-              </button>
-            </div>
-          ))}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickFollow(c.id)}
+                  className="px-3 py-1.5 rounded-xl bg-[#8B5CF6]/15 hover:bg-[#8B5CF6] text-[#8B5CF6] dark:text-[#B9A5FF] hover:text-white text-xs font-medium transition-colors shrink-0"
+                >
+                  Follow
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
       <div className="rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-5 space-y-3">
         <h3 className="text-sm font-display font-bold">Trending Tags</h3>
         <div className="divide-y divide-black/5 dark:divide-white/5">
-          {tags.map((t) => (
-            <button
-              key={t.tag}
-              type="button"
-              onClick={() => setSection('explore')}
-              className="w-full py-2 flex items-center justify-between text-xs hover:text-[#B9A5FF]"
-            >
-              <span className="font-medium">#{t.tag}</span>
-              <span className="font-mono text-[#9699A5]">{t.usage_count}</span>
-            </button>
-          ))}
+          {tags.length === 0 ? (
+            <p className="text-xs text-[#5A5F72] dark:text-[#9699A5]">No trending tags yet.</p>
+          ) : (
+            tags.map((t) => (
+              <button
+                key={t.tag}
+                type="button"
+                onClick={() => setSection('explore')}
+                className="w-full py-2 flex items-center justify-between text-xs hover:text-[#B9A5FF]"
+              >
+                <span className="font-medium">#{t.tag}</span>
+                <span className="font-mono text-[#9699A5]">{t.usage_count}</span>
+              </button>
+            ))
+          )}
         </div>
       </div>
 
@@ -154,6 +167,7 @@ const Shell: React.FC = () => {
     toggleTheme,
     section,
     setSection,
+    viewedUsername,
     openProfile,
     setAuthModalOpen,
     logout,
@@ -186,6 +200,7 @@ const Shell: React.FC = () => {
   };
 
   const isWideView = section === 'messages' || section === 'camera' || section === 'live' || section === 'admin';
+  const currentTitle = SECTION_TITLES[section] || 'Wheel of Words';
 
   return (
     <div className="min-h-screen wow-aura bg-[#F7F8FC] dark:bg-[#090B10] text-[#090B10] dark:text-white transition-colors">
@@ -288,7 +303,7 @@ const Shell: React.FC = () => {
 
         {/* Main Content + Mobile Header */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Compact Mobile Header (56px, matching visual design) */}
+          {/* Compact Mobile Header */}
           <header className="lg:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between bg-[#F7F8FC]/85 dark:bg-[#090B10]/80 backdrop-blur-md border-b border-black/5 dark:border-white/[0.06]">
             <button
               type="button"
@@ -298,7 +313,7 @@ const Shell: React.FC = () => {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h1 className="text-base font-display font-bold truncate">{SECTION_TITLES[section]}</h1>
+            <h1 className="text-base font-display font-bold truncate">{currentTitle}</h1>
             <button
               type="button"
               onClick={() => handleNav('notifications')}
@@ -314,26 +329,66 @@ const Shell: React.FC = () => {
             </button>
           </header>
 
-          {/* Main Workspace Grid */}
+          {/* Main Workspace Grid with Per-Page Error Boundaries */}
           <main className="flex-1 flex justify-center gap-7 px-3 sm:px-6 pt-4 sm:pt-6 pb-28 lg:pb-10">
             <div className={`w-full ${isWideView ? 'max-w-[960px]' : 'max-w-[660px]'}`}>
-              {section === 'feed' && <FeedView composeOpen={composeOpen} setComposeOpen={setComposeOpen} />}
-              {section === 'explore' && <ExploreView />}
-              {section === 'shorts' && <ShortsView />}
-              {section === 'camera' && <CameraStudioView />}
-              {section === 'messages' && <MessagingView />}
-              {section === 'live' && <LiveStreamView />}
-              {section === 'notifications' && <NotificationsView />}
-              {section === 'profile' && <ProfileView />}
-              {section === 'admin' && <AdminDashboardView />}
+              {section === 'feed' && (
+                <ErrorBoundary sectionName="Discover Feed" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <FeedView composeOpen={composeOpen} setComposeOpen={setComposeOpen} />
+                </ErrorBoundary>
+              )}
+              {section === 'explore' && (
+                <ErrorBoundary sectionName="Explore & Search" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <ExploreView />
+                </ErrorBoundary>
+              )}
+              {section === 'shorts' && (
+                <ErrorBoundary sectionName="Shorts" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <ShortsView />
+                </ErrorBoundary>
+              )}
+              {section === 'camera' && (
+                <ErrorBoundary sectionName="Camera Studio" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <CameraStudioView />
+                </ErrorBoundary>
+              )}
+              {section === 'messages' && (
+                <ErrorBoundary sectionName="Messages" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <MessagingView />
+                </ErrorBoundary>
+              )}
+              {section === 'live' && (
+                <ErrorBoundary sectionName="Live Streams" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <LiveStreamView />
+                </ErrorBoundary>
+              )}
+              {section === 'notifications' && (
+                <ErrorBoundary sectionName="Activity & Notifications" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <NotificationsView />
+                </ErrorBoundary>
+              )}
+              {section === 'profile' && (
+                <ErrorBoundary sectionName="Profile" resetKey={`${section}:${viewedUsername || ''}`} onGoHome={() => setSection('feed')}>
+                  <ProfileView />
+                </ErrorBoundary>
+              )}
+              {section === 'admin' && (
+                <ErrorBoundary sectionName="Admin Console" resetKey={section} onGoHome={() => setSection('feed')}>
+                  <AdminDashboardView />
+                </ErrorBoundary>
+              )}
             </div>
 
-            {!isWideView && <RightDiscoveryRail />}
+            {!isWideView && (
+              <ErrorBoundary sectionName="Suggested Creators" compact>
+                <RightDiscoveryRail />
+              </ErrorBoundary>
+            )}
           </main>
         </div>
       </div>
 
-      {/* Floating Mobile Bottom Navigation (matching screenshot) */}
+      {/* Floating Mobile Bottom Navigation */}
       <nav className="lg:hidden fixed bottom-3 inset-x-4 z-40 max-w-md mx-auto h-14 rounded-full bg-[#111318]/90 backdrop-blur-xl border border-white/15 px-3 flex items-center justify-around shadow-2xl">
         <button
           type="button"
@@ -458,9 +513,13 @@ const Shell: React.FC = () => {
         </div>
       )}
 
-      {/* Global Overlays */}
-      <AuthModal />
-      <CallOverlay />
+      {/* Global Overlays inside Error Boundaries */}
+      <ErrorBoundary sectionName="Authentication Modal" compact>
+        <AuthModal />
+      </ErrorBoundary>
+      <ErrorBoundary sectionName="Call Overlay" compact>
+        <CallOverlay />
+      </ErrorBoundary>
       <OfflineIndicator />
 
       {toast && (
@@ -482,8 +541,10 @@ const Shell: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <Shell />
-    </AppProvider>
+    <ErrorBoundary sectionName="Wheel of Words" onReset={() => window.location.reload()}>
+      <AppProvider>
+        <Shell />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

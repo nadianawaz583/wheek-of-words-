@@ -26,13 +26,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck application
+      - name: Typecheck frontend & Worker
         run: npm run lint
 
       - name: Build production SPA bundle
         run: npm run build
 
-      - name: Deploy static assets to Cloudflare
+      - name: Apply Cloudflare D1 migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply DB --remote
+        env:
+          CI: true
+
+      - name: Deploy Worker & Static Assets to Cloudflare
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -24,6 +24,19 @@ import type { PostItem, ReelItem, UserProfile } from '../types';
 import { Avatar, EmptyState, VerifiedBadge, formatCompactCount } from './DesignSystem';
 import { PostCard } from './FeedView';
 
+function getSafeExternalUrl(rawUrl: string): string | null {
+  try {
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const ProfileView: React.FC = () => {
   const { user, viewedUsername, openProfile, openConversation, setAuthModalOpen, refreshUser, showToast, setSection } = useApp();
   const targetUsername = viewedUsername || user?.username || 'eleanor_rosie';
@@ -37,10 +50,13 @@ export const ProfileView: React.FC = () => {
   const [followingList, setFollowingList] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'videos' | 'photos' | 'reels' | 'saved'>('photos');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [listModal, setListModal] = useState<'followers' | 'following' | null>(null);
   const [editModal, setEditModal] = useState(false);
   const [settingsModal, setSettingsModal] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
 
   // Edit profile state
   const [editDisplay, setEditDisplay] = useState('');
@@ -57,26 +73,31 @@ export const ProfileView: React.FC = () => {
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await apiFetch<any>(`/api/profiles/${encodeURIComponent(targetUsername)}`);
+      if (!res?.profile) {
+        throw new Error('Profile not found');
+      }
       setProfile(res.profile);
-      setPosts(res.posts || []);
-      setReels(res.reels || []);
-      setSavedPosts(res.savedPosts || []);
-      setHighlights(res.highlights || []);
-      setFollowersList(res.followersList || []);
-      setFollowingList(res.followingList || []);
+      setPosts(Array.isArray(res.posts) ? res.posts : []);
+      setReels(Array.isArray(res.reels) ? res.reels : []);
+      setSavedPosts(Array.isArray(res.savedPosts) ? res.savedPosts : []);
+      setHighlights(Array.isArray(res.highlights) ? res.highlights : []);
+      setFollowersList(Array.isArray(res.followersList) ? res.followersList : []);
+      setFollowingList(Array.isArray(res.followingList) ? res.followingList : []);
       setEditDisplay(res.profile.displayName || '');
       setEditUsername(res.profile.username || '');
       setEditBio(res.profile.bio || '');
       setEditWebsite(res.profile.website || '');
       setEditPrivate(Boolean(res.profile.isPrivate));
     } catch (err: any) {
-      showToast(err.message || 'Could not load profile', 'error');
+      setProfile(null);
+      setLoadError(err?.message || 'Could not load profile');
     } finally {
       setLoading(false);
     }
-  }, [targetUsername, showToast]);
+  }, [targetUsername]);
 
   useEffect(() => {
     void loadProfile();
@@ -98,14 +119,18 @@ export const ProfileView: React.FC = () => {
       return;
     }
     if (!profile) return;
-    const res = await apiFetch<{ followStatus: 'pending' | 'accepted' | null }>(`/api/profiles/${profile.id}/follow`, {
-      method: 'POST',
-    });
-    await loadProfile();
-    showToast(
-      res.followStatus === 'pending' ? 'Follow request sent' : res.followStatus === 'accepted' ? 'Following' : 'Unfollowed',
-      'info',
-    );
+    try {
+      const res = await apiFetch<{ followStatus: 'pending' | 'accepted' | null }>(`/api/profiles/${profile.id}/follow`, {
+        method: 'POST',
+      });
+      await loadProfile();
+      showToast(
+        res.followStatus === 'pending' ? 'Follow request sent' : res.followStatus === 'accepted' ? 'Following' : 'Unfollowed',
+        'info',
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update follow status', 'error');
+    }
   };
 
   const handleMessageUser = async () => {
@@ -114,29 +139,42 @@ export const ProfileView: React.FC = () => {
       return;
     }
     if (!profile) return;
-    const res = await apiFetch<{ conversation: { id: string } }>('/api/conversations/direct', {
-      method: 'POST',
-      body: JSON.stringify({ peerId: profile.id }),
-    });
-    openConversation(res.conversation.id);
+    try {
+      const res = await apiFetch<{ conversation: { id: string } }>('/api/conversations/direct', {
+        method: 'POST',
+        body: JSON.stringify({ peerId: profile.id }),
+      });
+      openConversation(res.conversation.id);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not start direct message', 'error');
+    }
   };
 
   const handleBlock = async () => {
     if (!user || !profile) return;
-    const res = await apiFetch<{ blocked: boolean }>(`/api/profiles/${profile.id}/block`, { method: 'POST' });
-    showToast(res.blocked ? `Blocked @${profile.username}` : `Unblocked @${profile.username}`, 'info');
-    setSection('feed');
+    try {
+      const res = await apiFetch<{ blocked: boolean }>(`/api/profiles/${profile.id}/block`, { method: 'POST' });
+      showToast(res.blocked ? `Blocked @${profile.username}` : `Unblocked @${profile.username}`, 'info');
+      setSection('feed');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update block status', 'error');
+    }
   };
 
-  const handleReportUser = async () => {
-    if (!user || !profile) return;
-    const reason = window.prompt(`Report @${profile.username} for:`);
-    if (!reason) return;
-    await apiFetch('/api/reports', {
-      method: 'POST',
-      body: JSON.stringify({ targetType: 'user', targetId: profile.id, reason }),
-    });
-    showToast('User reported to moderation', 'success');
+  const handleSubmitReportUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !profile || !reportReason.trim()) return;
+    try {
+      await apiFetch('/api/reports', {
+        method: 'POST',
+        body: JSON.stringify({ targetType: 'user', targetId: profile.id, reason: reportReason.trim() }),
+      });
+      setReportModalOpen(false);
+      setReportReason('');
+      showToast('User reported to moderation', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not submit report', 'error');
+    }
   };
 
   const handleShareProfile = async () => {
@@ -151,14 +189,18 @@ export const ProfileView: React.FC = () => {
 
   const handleUploadImage = async (kind: 'avatar' | 'cover', file: File | null) => {
     if (!file) return;
-    const uploaded = await uploadMediaFile(file);
-    await apiFetch('/api/profiles/me', {
-      method: 'PATCH',
-      body: JSON.stringify(kind === 'avatar' ? { avatarUrl: uploaded.url } : { coverUrl: uploaded.url }),
-    });
-    await refreshUser();
-    await loadProfile();
-    showToast(`${kind === 'avatar' ? 'Profile photo' : 'Cover image'} updated`, 'success');
+    try {
+      const uploaded = await uploadMediaFile(file);
+      await apiFetch('/api/profiles/me', {
+        method: 'PATCH',
+        body: JSON.stringify(kind === 'avatar' ? { avatarUrl: uploaded.url } : { coverUrl: uploaded.url }),
+      });
+      await refreshUser();
+      await loadProfile();
+      showToast(`${kind === 'avatar' ? 'Profile photo' : 'Cover image'} updated`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not upload profile image', 'error');
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -180,24 +222,32 @@ export const ProfileView: React.FC = () => {
       openProfile(editUsername);
       showToast('Profile updated!', 'success');
     } catch (err: any) {
-      showToast(err.message || 'Update failed', 'error');
+      showToast(err?.message || 'Update failed', 'error');
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleRespondFollowRequest = async (followerId: string, accept: boolean) => {
-    await apiFetch(`/api/follow-requests/${followerId}/respond`, {
-      method: 'POST',
-      body: JSON.stringify({ accept }),
-    });
-    setFollowRequests((prev) => prev.filter((r) => r.user_id !== followerId));
-    await loadProfile();
+    try {
+      await apiFetch(`/api/follow-requests/${followerId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      });
+      setFollowRequests((prev) => prev.filter((r) => r.user_id !== followerId));
+      await loadProfile();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update follow request', 'error');
+    }
   };
 
   const handleSetup2FA = async () => {
-    const res = await apiFetch<{ secret: string; currentCodePreview: string }>('/api/auth/2fa/setup', { method: 'POST' });
-    setTwoFaSecret(res);
+    try {
+      const res = await apiFetch<{ secret: string; currentCodePreview: string }>('/api/auth/2fa/setup', { method: 'POST' });
+      setTwoFaSecret(res);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not initialize 2FA', 'error');
+    }
   };
 
   const handleToggle2FA = async (enable: boolean) => {
@@ -211,16 +261,29 @@ export const ProfileView: React.FC = () => {
       setTwoFaCode('');
       showToast(enable ? 'Two-factor authentication enabled!' : '2FA disabled', 'success');
     } catch (err: any) {
-      showToast(err.message, 'error');
+      showToast(err?.message || 'Could not update 2FA settings', 'error');
     }
   };
 
-  if (loading || !profile) {
+  if (loading) {
     return <div className="h-96 rounded-3xl bg-white dark:bg-[#111318] animate-pulse" />;
   }
 
-  const videoPosts = posts.filter((p) => p.media.some((m) => m.media_type === 'video'));
-  const photoPosts = posts.filter((p) => p.media.some((m) => m.media_type === 'image') || p.media.length === 0);
+  if (!profile) {
+    return (
+      <EmptyState
+        icon={<Users className="w-6 h-6" />}
+        title="Profile unavailable"
+        description={loadError || `We couldn't find @${targetUsername}.`}
+        actionLabel="Back to Discover"
+        onAction={() => setSection('feed')}
+      />
+    );
+  }
+
+  const safeWebsiteUrl = profile.website ? getSafeExternalUrl(profile.website) : null;
+  const videoPosts = posts.filter((p) => (p.media || []).some((m) => m.media_type === 'video'));
+  const photoPosts = posts.filter((p) => (p.media || []).some((m) => m.media_type === 'image') || (p.media || []).length === 0);
 
   return (
     <div className="space-y-5">
@@ -264,11 +327,11 @@ export const ProfileView: React.FC = () => {
 
           {profile.bio && <p className="mt-2.5 text-sm text-[#5A5F72] dark:text-[#9699A5] max-w-md">{profile.bio}</p>}
 
-          {profile.website && (
+          {safeWebsiteUrl && (
             <a
-              href={profile.website.startsWith('http') ? profile.website : `https://${profile.website}`}
+              href={safeWebsiteUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="mt-1.5 inline-flex items-center gap-1 text-xs text-[#8B5CF6] dark:text-[#B9A5FF] hover:underline"
             >
               <ExternalLink className="w-3 h-3" />
@@ -353,7 +416,7 @@ export const ProfileView: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleReportUser()}
+                  onClick={() => (user ? setReportModalOpen(true) : setAuthModalOpen(true))}
                   title="Report user"
                   className="min-h-[42px] min-w-[42px] rounded-xl border border-black/10 dark:border-white/10 inline-flex items-center justify-center text-[#9699A5] hover:text-amber-400"
                 >
@@ -631,7 +694,7 @@ export const ProfileView: React.FC = () => {
               ) : (
                 <div className="space-y-2">
                   {followRequests.map((req) => (
-                    <div key={req.id} className="flex items-center justify-between p-2.5 rounded-xl bg-[#090B10] border border-white/10">
+                    <div key={req.id} className="flex items-center justify-between p-2.5 rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-black/10 dark:border-white/10">
                       <span className="text-xs font-medium">@{req.username}</span>
                       <div className="flex gap-1.5">
                         <button
@@ -644,7 +707,7 @@ export const ProfileView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleRespondFollowRequest(req.user_id, false)}
-                          className="px-2.5 py-1 rounded-lg bg-white/10 text-xs"
+                          className="px-2.5 py-1 rounded-lg bg-black/10 dark:bg-white/10 text-xs"
                         >
                           Decline
                         </button>
@@ -682,16 +745,16 @@ export const ProfileView: React.FC = () => {
               </div>
 
               {twoFaSecret && (
-                <div className="p-3 rounded-xl bg-[#090B10] border border-[#8B5CF6]/40 space-y-2 text-xs">
-                  <p className="text-[#9699A5]">Secret Key: <span className="font-mono text-white">{twoFaSecret.secret}</span></p>
-                  <p className="text-[#9699A5]">Current Authenticator Code: <span className="font-mono font-bold text-[#B9A5FF]">{twoFaSecret.currentCodePreview}</span></p>
+                <div className="p-3 rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-[#8B5CF6]/40 space-y-2 text-xs">
+                  <p className="text-[#5A5F72] dark:text-[#9699A5]">Secret Key: <span className="font-mono text-[#090B10] dark:text-white">{twoFaSecret.secret}</span></p>
+                  <p className="text-[#5A5F72] dark:text-[#9699A5]">Current Authenticator Code: <span className="font-mono font-bold text-[#8B5CF6] dark:text-[#B9A5FF]">{twoFaSecret.currentCodePreview}</span></p>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={twoFaCode}
                       onChange={(e) => setTwoFaCode(e.target.value)}
                       placeholder="Enter 6-digit code"
-                      className="flex-1 rounded-lg bg-[#111318] border border-white/10 px-2.5 py-1.5 font-mono"
+                      className="flex-1 rounded-lg bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 px-2.5 py-1.5 font-mono"
                     />
                     <button
                       type="button"
@@ -716,7 +779,7 @@ export const ProfileView: React.FC = () => {
                     void apiFetch('/api/settings', {
                       method: 'PATCH',
                       body: JSON.stringify({ showOnlineStatus: e.target.checked }),
-                    })
+                    }).catch((err: any) => showToast(err?.message || 'Could not save setting', 'error'))
                   }
                   className="accent-[#8B5CF6]"
                 />
@@ -730,13 +793,50 @@ export const ProfileView: React.FC = () => {
                     void apiFetch('/api/settings', {
                       method: 'PATCH',
                       body: JSON.stringify({ showLastSeen: e.target.checked }),
-                    })
+                    }).catch((err: any) => showToast(err?.message || 'Could not save setting', 'error'))
                   }
                   className="accent-[#8B5CF6]"
                 />
               </label>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Report User Modal */}
+      {reportModalOpen && profile && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitReportUser}
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold">Report @{profile.username}</h3>
+              <button type="button" onClick={() => setReportModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              required
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+              placeholder="Explain why you are reporting this account..."
+              className="w-full rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-black/10 dark:border-white/10 p-3 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-black/10 dark:border-white/10 text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">
+                Submit Report
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

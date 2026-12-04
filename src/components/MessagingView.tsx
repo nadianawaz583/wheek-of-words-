@@ -39,6 +39,7 @@ export const MessagingView: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'requests' | 'archived'>('all');
   const [chatSearch, setChatSearch] = useState('');
   const [msgSearch, setMsgSearch] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
@@ -51,6 +52,7 @@ export const MessagingView: React.FC = () => {
   // Voice Note recording
   const [recordingVoice, setRecordingVoice] = useState(false);
   const voiceRecRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
 
   // New Chat / Group modal
@@ -62,23 +64,47 @@ export const MessagingView: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    return () => {
+      try {
+        if (voiceRecRef.current && voiceRecRef.current.state !== 'inactive') {
+          voiceRecRef.current.stop();
+        }
+      } catch {
+        // ignore cleanup stop errors
+      }
+      voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+      voiceStreamRef.current = null;
+    };
+  }, []);
+
   const loadConversations = useCallback(async () => {
     if (!user) return;
-    const res = await apiFetch<{ conversations: ConversationItem[] }>('/api/conversations');
-    setConversations(res.conversations || []);
-    if (!activeConversationId && res.conversations?.length > 0) {
-      openConversation(res.conversations[0].id);
+    setLoadError('');
+    try {
+      const res = await apiFetch<{ conversations: ConversationItem[] }>('/api/conversations');
+      const list = Array.isArray(res?.conversations) ? res.conversations : [];
+      setConversations(list);
+      if (!activeConversationId && list.length > 0) {
+        openConversation(list[0].id);
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Could not load conversations.');
     }
   }, [user, activeConversationId, openConversation]);
 
   const loadMessages = useCallback(async () => {
     if (!user || !activeConversationId) return;
-    const res = await apiFetch<{ messages: ChatMessageItem[] }>(
-      `/api/conversations/${activeConversationId}/messages${msgSearch ? `?q=${encodeURIComponent(msgSearch)}` : ''}`,
-    );
-    setMessages(res.messages || []);
-    window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
-  }, [user, activeConversationId, msgSearch]);
+    try {
+      const res = await apiFetch<{ messages: ChatMessageItem[] }>(
+        `/api/conversations/${activeConversationId}/messages${msgSearch ? `?q=${encodeURIComponent(msgSearch)}` : ''}`,
+      );
+      setMessages(Array.isArray(res?.messages) ? res.messages : []);
+      window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not load messages', 'error');
+    }
+  }, [user, activeConversationId, msgSearch, showToast]);
 
   useEffect(() => {
     void loadConversations();
@@ -143,45 +169,53 @@ export const MessagingView: React.FC = () => {
     e.preventDefault();
     if (!activeConv || !body.trim()) return;
 
-    if (editingMsg) {
-      await apiFetch(`/api/messages/${editingMsg.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ body: body.trim() }),
-      });
-      setEditingMsg(null);
-      setBody('');
-      return;
-    }
+    try {
+      if (editingMsg) {
+        await apiFetch(`/api/messages/${editingMsg.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ body: body.trim() }),
+        });
+        setEditingMsg(null);
+        setBody('');
+        return;
+      }
 
-    await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        body: body.trim(),
-        messageType: 'text',
-        replyToId: replyTo?.id || null,
-      }),
-    });
-    wsSend({ type: 'typing:stop', conversationId: activeConv.id });
-    setBody('');
-    setReplyTo(null);
+      await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          body: body.trim(),
+          messageType: 'text',
+          replyToId: replyTo?.id || null,
+        }),
+      });
+      wsSend({ type: 'typing:stop', conversationId: activeConv.id });
+      setBody('');
+      setReplyTo(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not send message', 'error');
+    }
   };
 
   const handleAttachFile = async (file: File | null) => {
     if (!file || !activeConv) return;
-    const uploaded = await uploadMediaFile(file);
-    const msgType = uploaded.mimeType.startsWith('image/')
-      ? 'image'
-      : uploaded.mimeType.startsWith('video/')
-        ? 'video'
-        : 'document';
-    await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        body: file.name,
-        messageType: msgType,
-        attachments: [{ fileUrl: uploaded.url, fileName: uploaded.fileName, mimeType: uploaded.mimeType, sizeBytes: uploaded.sizeBytes }],
-      }),
-    });
+    try {
+      const uploaded = await uploadMediaFile(file);
+      const msgType = uploaded.mimeType.startsWith('image/')
+        ? 'image'
+        : uploaded.mimeType.startsWith('video/')
+          ? 'video'
+          : 'document';
+      await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          body: file.name,
+          messageType: msgType,
+          attachments: [{ fileUrl: uploaded.url, fileName: uploaded.fileName, mimeType: uploaded.mimeType, sizeBytes: uploaded.sizeBytes }],
+        }),
+      });
+    } catch (err: any) {
+      showToast(err?.message || 'Could not upload attachment', 'error');
+    }
   };
 
   const handleToggleVoiceNote = async () => {
@@ -191,8 +225,13 @@ export const MessagingView: React.FC = () => {
       setRecordingVoice(false);
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('Voice recording is not supported in this browser.', 'error');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
       voiceChunksRef.current = [];
       const rec = new MediaRecorder(stream);
       rec.ondataavailable = (ev) => {
@@ -200,16 +239,21 @@ export const MessagingView: React.FC = () => {
       };
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(voiceChunksRef.current, { type: 'audio/webm' });
-        const uploaded = await uploadMediaFile(blob, `voice_${Date.now()}.webm`);
-        await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
-          method: 'POST',
-          body: JSON.stringify({
-            body: 'Voice note',
-            messageType: 'voice',
-            attachments: [{ fileUrl: uploaded.url, fileName: 'Voice Note', mimeType: 'audio/webm', sizeBytes: uploaded.sizeBytes }],
-          }),
-        });
+        voiceStreamRef.current = null;
+        try {
+          const blob = new Blob(voiceChunksRef.current, { type: 'audio/webm' });
+          const uploaded = await uploadMediaFile(blob, `voice_${Date.now()}.webm`);
+          await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
+            method: 'POST',
+            body: JSON.stringify({
+              body: 'Voice note',
+              messageType: 'voice',
+              attachments: [{ fileUrl: uploaded.url, fileName: 'Voice Note', mimeType: 'audio/webm', sizeBytes: uploaded.sizeBytes }],
+            }),
+          });
+        } catch (err: any) {
+          showToast(err?.message || 'Could not send voice note', 'error');
+        }
       };
       voiceRecRef.current = rec;
       rec.start();
@@ -221,39 +265,51 @@ export const MessagingView: React.FC = () => {
 
   const handleOpenNewChat = async () => {
     setNewChatOpen(true);
-    const res = await apiFetch<{ profiles: any[] }>('/api/profiles');
-    setAllProfiles((res.profiles || []).filter((p) => p.id !== user.id));
+    try {
+      const res = await apiFetch<{ profiles: any[] }>('/api/profiles');
+      setAllProfiles((Array.isArray(res?.profiles) ? res.profiles : []).filter((p) => p.id !== user.id));
+    } catch (err: any) {
+      showToast(err?.message || 'Could not load contacts', 'error');
+    }
   };
 
   const handleCreateConversation = async () => {
     if (selectedPeers.length === 0) return;
-    if (groupMode) {
-      const res = await apiFetch<{ conversation: ConversationItem }>('/api/conversations/group', {
-        method: 'POST',
-        body: JSON.stringify({ title: groupTitle || 'Creator Circle', memberIds: selectedPeers }),
-      });
-      await loadConversations();
-      openConversation(res.conversation.id);
-    } else {
-      const res = await apiFetch<{ conversation: ConversationItem }>('/api/conversations/direct', {
-        method: 'POST',
-        body: JSON.stringify({ peerId: selectedPeers[0] }),
-      });
-      await loadConversations();
-      openConversation(res.conversation.id);
+    try {
+      if (groupMode) {
+        const res = await apiFetch<{ conversation: ConversationItem }>('/api/conversations/group', {
+          method: 'POST',
+          body: JSON.stringify({ title: groupTitle || 'Creator Circle', memberIds: selectedPeers }),
+        });
+        await loadConversations();
+        openConversation(res.conversation.id);
+      } else {
+        const res = await apiFetch<{ conversation: ConversationItem }>('/api/conversations/direct', {
+          method: 'POST',
+          body: JSON.stringify({ peerId: selectedPeers[0] }),
+        });
+        await loadConversations();
+        openConversation(res.conversation.id);
+      }
+      setNewChatOpen(false);
+      setSelectedPeers([]);
+      setGroupTitle('');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not start conversation', 'error');
     }
-    setNewChatOpen(false);
-    setSelectedPeers([]);
-    setGroupTitle('');
   };
 
   const handleConvSetting = async (patch: Record<string, unknown>) => {
     if (!activeConv) return;
-    await apiFetch(`/api/conversations/${activeConv.id}/settings`, {
-      method: 'POST',
-      body: JSON.stringify(patch),
-    });
-    await loadConversations();
+    try {
+      await apiFetch(`/api/conversations/${activeConv.id}/settings`, {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+      await loadConversations();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update chat settings', 'error');
+    }
   };
 
   return (
@@ -298,7 +354,18 @@ export const MessagingView: React.FC = () => {
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-black/5 dark:divide-white/5">
-          {filteredConvs.length === 0 ? (
+          {loadError && filteredConvs.length === 0 ? (
+            <div className="p-6 text-center space-y-2 text-xs text-[#9699A5]">
+              <p>{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void loadConversations()}
+                className="px-3 py-1.5 rounded-lg bg-[#8B5CF6] text-white font-medium"
+              >
+                Retry
+              </button>
+            </div>
+          ) : filteredConvs.length === 0 ? (
             <div className="p-6 text-center text-xs text-[#9699A5]">
               No conversations here yet. Click <strong>New</strong> to start chatting.
             </div>
@@ -371,7 +438,7 @@ export const MessagingView: React.FC = () => {
                   <h3 className="text-sm font-display font-bold truncate">{activeConv.title}</h3>
                   <p className="text-[11px] text-[#9699A5] truncate">
                     {activeConv.isGroup
-                      ? `${activeConv.members.length} members`
+                      ? `${(activeConv.members || []).length} members`
                       : activeConv.peer && onlineUsers.has(activeConv.peer.id)
                         ? 'Online now'
                         : activeConv.peer?.lastSeenAt
@@ -500,21 +567,21 @@ export const MessagingView: React.FC = () => {
                       }`}
                     >
                       {!mine && activeConv.isGroup && (
-                        <p className="text-[11px] font-semibold text-[#B9A5FF] mb-1">@{m.sender.username}</p>
+                        <p className="text-[11px] font-semibold text-[#B9A5FF] mb-1">@{m.sender?.username || 'member'}</p>
                       )}
                       {m.replyTo && (
                         <div className="mb-1.5 rounded-lg bg-black/20 px-2.5 py-1 text-[11px] opacity-85">
-                          Replying to @{m.replyTo.sender_username}: {m.replyTo.body.slice(0, 60)}
+                          Replying to @{m.replyTo.sender_username || 'user'}: {(m.replyTo.body || '').slice(0, 60)}
                         </div>
                       )}
 
-                      {m.attachments.map((att) => (
+                      {(m.attachments || []).map((att) => (
                         <div key={att.id} className="mb-2">
-                          {att.mime_type.startsWith('image/') ? (
+                          {att.mime_type?.startsWith('image/') ? (
                             <img src={att.file_url} alt={att.file_name} className="rounded-xl max-h-56 object-cover" />
-                          ) : att.mime_type.startsWith('video/') ? (
+                          ) : att.mime_type?.startsWith('video/') ? (
                             <video src={att.file_url} controls className="rounded-xl max-h-56" />
-                          ) : att.mime_type.startsWith('audio/') ? (
+                          ) : att.mime_type?.startsWith('audio/') ? (
                             <audio src={att.file_url} controls className="max-w-[240px]" />
                           ) : (
                             <a
@@ -549,7 +616,7 @@ export const MessagingView: React.FC = () => {
                                 void apiFetch(`/api/messages/${m.id}/react`, {
                                   method: 'POST',
                                   body: JSON.stringify({ emoji: em }),
-                                })
+                                }).catch((err: any) => showToast(err?.message || 'Could not react', 'error'))
                               }
                               className="text-xs hover:scale-125 transition-transform"
                             >
@@ -576,7 +643,11 @@ export const MessagingView: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void apiFetch(`/api/messages/${m.id}`, { method: 'DELETE' })}
+                                onClick={() =>
+                                  void apiFetch(`/api/messages/${m.id}`, { method: 'DELETE' }).catch((err: any) =>
+                                    showToast(err?.message || 'Could not delete message', 'error'),
+                                  )
+                                }
                                 title="Delete"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -587,10 +658,10 @@ export const MessagingView: React.FC = () => {
                       )}
                     </div>
 
-                    {m.reactions.length > 0 && (
+                    {(m.reactions || []).length > 0 && (
                       <div className="flex gap-1 mt-0.5 px-1">
-                        {m.reactions.map((r, idx) => (
-                          <span key={idx} className="text-xs bg-[#181B22] rounded-full px-1.5 py-0.5 border border-white/10">
+                        {(m.reactions || []).map((r, idx) => (
+                          <span key={idx} className="text-xs bg-[#F0F2F8] dark:bg-[#181B22] rounded-full px-1.5 py-0.5 border border-black/10 dark:border-white/10">
                             {r.emoji}
                           </span>
                         ))}
@@ -609,7 +680,7 @@ export const MessagingView: React.FC = () => {
             {/* Reply / Edit Banner */}
             {(replyTo || editingMsg) && (
               <div className="px-4 py-1.5 bg-[#8B5CF6]/15 flex items-center justify-between text-xs">
-                <span>{editingMsg ? 'Editing message' : `Replying to @${replyTo?.sender.username}`}</span>
+                <span>{editingMsg ? 'Editing message' : `Replying to @${replyTo?.sender?.username || 'user'}`}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -625,19 +696,23 @@ export const MessagingView: React.FC = () => {
 
             {/* Stickers Drawer */}
             {showStickers && (
-              <div className="px-4 py-2 border-t border-white/10 flex gap-2 overflow-x-auto no-scrollbar">
+              <div className="px-4 py-2 border-t border-black/10 dark:border-white/10 flex gap-2 overflow-x-auto no-scrollbar">
                 {STICKER_PACK.map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
-                        method: 'POST',
-                        body: JSON.stringify({ body: st, messageType: 'sticker' }),
-                      });
-                      setShowStickers(false);
+                      try {
+                        await apiFetch(`/api/conversations/${activeConv.id}/messages`, {
+                          method: 'POST',
+                          body: JSON.stringify({ body: st, messageType: 'sticker' }),
+                        });
+                        setShowStickers(false);
+                      } catch (err: any) {
+                        showToast(err?.message || 'Could not send sticker', 'error');
+                      }
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-[#181B22] text-xs font-medium shrink-0"
+                    className="px-3 py-1.5 rounded-xl bg-[#F0F2F8] dark:bg-[#181B22] text-xs font-medium shrink-0"
                   >
                     {st}
                   </button>
@@ -700,14 +775,14 @@ export const MessagingView: React.FC = () => {
       {/* New Chat / Create Group Modal */}
       {newChatOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#111318] border border-white/10 p-6 space-y-4">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-display font-bold">{groupMode ? 'Create Group Chat' : 'New Message'}</h3>
               <button type="button" onClick={() => setNewChatOpen(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#090B10] text-xs">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] text-xs">
               <button
                 type="button"
                 onClick={() => setGroupMode(false)}
@@ -730,7 +805,7 @@ export const MessagingView: React.FC = () => {
                 value={groupTitle}
                 onChange={(e) => setGroupTitle(e.target.value)}
                 placeholder="Group name..."
-                className="w-full rounded-xl bg-[#090B10] border border-white/10 px-3.5 py-2 text-sm"
+                className="w-full rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-black/10 dark:border-white/10 px-3.5 py-2 text-sm"
               />
             )}
 
@@ -749,13 +824,13 @@ export const MessagingView: React.FC = () => {
                       }
                     }}
                     className={`w-full flex items-center justify-between p-2.5 rounded-xl border ${
-                      checked ? 'border-[#8B5CF6] bg-[#8B5CF6]/15' : 'border-transparent hover:bg-white/5'
+                      checked ? 'border-[#8B5CF6] bg-[#8B5CF6]/15' : 'border-transparent hover:bg-black/5 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
-                      <Avatar src={p.avatarUrl} name={p.displayName} size="sm" />
+                      <Avatar src={p.avatarUrl} name={p.displayName || p.username} size="sm" />
                       <div className="text-left">
-                        <p className="text-xs font-semibold">{p.displayName}</p>
+                        <p className="text-xs font-semibold">{p.displayName || p.username}</p>
                         <p className="text-[11px] text-[#9699A5]">@{p.username}</p>
                       </div>
                     </div>
@@ -779,7 +854,7 @@ export const MessagingView: React.FC = () => {
       {/* Forward Message Modal */}
       {forwardMsg && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[#111318] border border-white/10 p-5 space-y-3">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">Forward Message</h3>
               <button type="button" onClick={() => setForwardMsg(null)}>
@@ -792,14 +867,18 @@ export const MessagingView: React.FC = () => {
                   key={c.id}
                   type="button"
                   onClick={async () => {
-                    await apiFetch(`/api/conversations/${c.id}/messages`, {
-                      method: 'POST',
-                      body: JSON.stringify({ body: `Forwarded: ${forwardMsg.body}`, messageType: 'forward' }),
-                    });
-                    setForwardMsg(null);
-                    showToast(`Forwarded to ${c.title}`, 'success');
+                    try {
+                      await apiFetch(`/api/conversations/${c.id}/messages`, {
+                        method: 'POST',
+                        body: JSON.stringify({ body: `Forwarded: ${forwardMsg.body}`, messageType: 'forward' }),
+                      });
+                      setForwardMsg(null);
+                      showToast(`Forwarded to ${c.title}`, 'success');
+                    } catch (err: any) {
+                      showToast(err?.message || 'Could not forward message', 'error');
+                    }
                   }}
-                  className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/10 text-left text-xs"
+                  className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left text-xs"
                 >
                   <Avatar src={c.avatarUrl} name={c.title} size="xs" />
                   <span>{c.title}</span>

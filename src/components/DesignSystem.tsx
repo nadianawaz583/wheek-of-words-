@@ -13,12 +13,13 @@ export const BrandMark: React.FC<{ size?: number }> = ({ size = 32 }) => (
 
 export const Avatar: React.FC<{
   src?: string;
-  name: string;
+  name?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   ring?: boolean;
   online?: boolean;
 }> = ({ src, name, size = 'md', ring = false, online = false }) => {
   const [failed, setFailed] = useState(false);
+  const safeName = (name || 'Wheel').trim() || 'Wheel';
   const sizes: Record<string, string> = {
     xs: 'w-7 h-7 text-xs',
     sm: 'w-9 h-9 text-xs',
@@ -26,7 +27,7 @@ export const Avatar: React.FC<{
     lg: 'w-14 h-14 text-base',
     xl: 'w-20 h-20 text-xl',
   };
-  const initials = name
+  const initials = safeName
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -41,7 +42,7 @@ export const Avatar: React.FC<{
         {src && !failed ? (
           <img
             src={src}
-            alt={name}
+            alt={safeName}
             referrerPolicy="no-referrer"
             onError={() => setFailed(true)}
             className="w-full h-full object-cover"
@@ -167,11 +168,11 @@ export const EmptyState: React.FC<{
 );
 
 export const RichCaption: React.FC<{
-  text: string;
+  text?: string | null;
   onHashtagClick?: (tag: string) => void;
   onMentionClick?: (username: string) => void;
 }> = ({ text, onHashtagClick, onMentionClick }) => {
-  const tokens = text.split(/([#@][a-zA-Z0-9_]+)/g);
+  const tokens = String(text || '').split(/([#@][a-zA-Z0-9_]+)/g);
   return (
     <span>
       {tokens.map((part, idx) => {
@@ -207,14 +208,18 @@ export const RichCaption: React.FC<{
   );
 };
 
-export function formatCompactCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+export function formatCompactCount(n?: number | null): string {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return String(num);
 }
 
-export function formatRelativeTime(iso: string): string {
-  const date = new Date(iso.endsWith('Z') ? iso : iso.replace(' ', 'T') + 'Z');
+export function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return 'now';
+  const normalized = iso.includes('T') ? (iso.endsWith('Z') ? iso : `${iso}Z`) : `${iso.replace(' ', 'T')}Z`;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return 'now';
   const diffSec = Math.max(1, Math.floor((Date.now() - date.getTime()) / 1000));
   if (diffSec < 60) return `${diffSec}s`;
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;

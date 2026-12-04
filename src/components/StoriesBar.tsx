@@ -38,6 +38,8 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
   const [replyText, setReplyText] = useState('');
   const [questionAnswer, setQuestionAnswer] = useState('');
   const [showViewers, setShowViewers] = useState(false);
+  const [highlightModalOpen, setHighlightModalOpen] = useState(false);
+  const [highlightTitle, setHighlightTitle] = useState('');
 
   // Story Composer state
   const [file, setFile] = useState<File | null>(null);
@@ -57,10 +59,16 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
   const drawCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const loadStories = useCallback(async () => {
     try {
       const data = await apiFetch<{ stories: StoryItem[] }>('/api/stories');
-      setStories(data.stories || []);
+      setStories(Array.isArray(data?.stories) ? data.stories : []);
     } catch {
       // ignore
     }
@@ -83,11 +91,15 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/stories/${activeStory.id}/react`, {
-      method: 'POST',
-      body: JSON.stringify({ emoji }),
-    });
-    showToast(`Reacted ${emoji}`, 'success');
+    try {
+      await apiFetch(`/api/stories/${activeStory.id}/react`, {
+        method: 'POST',
+        body: JSON.stringify({ emoji }),
+      });
+      showToast(`Reacted ${emoji}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not react to story', 'error');
+    }
   };
 
   const handleVotePoll = async (optionIndex: number) => {
@@ -96,11 +108,15 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/stories/${activeStory.id}/poll`, {
-      method: 'POST',
-      body: JSON.stringify({ optionIndex }),
-    });
-    await loadStories();
+    try {
+      await apiFetch(`/api/stories/${activeStory.id}/poll`, {
+        method: 'POST',
+        body: JSON.stringify({ optionIndex }),
+      });
+      await loadStories();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not record vote', 'error');
+    }
   };
 
   const handleAnswerQuestion = async (e: React.FormEvent) => {
@@ -110,13 +126,17 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
       setAuthModalOpen(true);
       return;
     }
-    await apiFetch(`/api/stories/${activeStory.id}/question`, {
-      method: 'POST',
-      body: JSON.stringify({ answer: questionAnswer.trim() }),
-    });
-    setQuestionAnswer('');
-    showToast('Answer submitted!', 'success');
-    await loadStories();
+    try {
+      await apiFetch(`/api/stories/${activeStory.id}/question`, {
+        method: 'POST',
+        body: JSON.stringify({ answer: questionAnswer.trim() }),
+      });
+      setQuestionAnswer('');
+      showToast('Answer submitted!', 'success');
+      await loadStories();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not submit answer', 'error');
+    }
   };
 
   const handleReplyStory = async (e: React.FormEvent) => {
@@ -126,30 +146,40 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
       setAuthModalOpen(true);
       return;
     }
-    const conv = await apiFetch<{ conversation: { id: string } }>('/api/conversations/direct', {
-      method: 'POST',
-      body: JSON.stringify({ peerId: activeStory.author.id }),
-    });
-    await apiFetch(`/api/conversations/${conv.conversation.id}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({
-        body: `Replied to story: "${replyText.trim()}"`,
-        messageType: 'text',
-      }),
-    });
-    setReplyText('');
-    showToast(`Reply sent to @${activeStory.author.username}`, 'success');
+    try {
+      const conv = await apiFetch<{ conversation: { id: string } }>('/api/conversations/direct', {
+        method: 'POST',
+        body: JSON.stringify({ peerId: activeStory.author.id }),
+      });
+      await apiFetch(`/api/conversations/${conv.conversation.id}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          body: `Replied to story: "${replyText.trim()}"`,
+          messageType: 'text',
+        }),
+      });
+      setReplyText('');
+      showToast(`Reply sent to @${activeStory.author?.username || 'creator'}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not send story reply', 'error');
+    }
   };
 
-  const handleSaveHighlight = async () => {
+  const handleSaveHighlight = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!activeStory || !user) return;
-    const title = window.prompt('Name for this Story Highlight:', activeStory.caption.slice(0, 20) || 'Highlights');
-    if (!title) return;
-    await apiFetch('/api/highlights', {
-      method: 'POST',
-      body: JSON.stringify({ title, coverUrl: activeStory.mediaUrl, storyIds: [activeStory.id] }),
-    });
-    showToast('Added to profile Story Highlights!', 'success');
+    const cleanTitle = highlightTitle.trim() || (activeStory.caption || '').slice(0, 20) || 'Highlights';
+    try {
+      await apiFetch('/api/highlights', {
+        method: 'POST',
+        body: JSON.stringify({ title: cleanTitle, coverUrl: activeStory.mediaUrl, storyIds: [activeStory.id] }),
+      });
+      setHighlightModalOpen(false);
+      setHighlightTitle('');
+      showToast('Added to profile Story Highlights!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save highlight', 'error');
+    }
   };
 
   const handleSelectFile = (f: File | null) => {
@@ -162,6 +192,7 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
     if (!drawingMode || !drawCanvasRef.current) return;
     const canvas = drawCanvasRef.current;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
     const ctx = canvas.getContext('2d');
@@ -220,7 +251,7 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
       onStoryPosted?.();
       showToast('Story published for 24 hours!', 'success');
     } catch (err: any) {
-      showToast(err.message || 'Failed to publish story', 'error');
+      showToast(err?.message || 'Failed to publish story', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -251,13 +282,13 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
             className="flex flex-col items-center gap-1.5 shrink-0 group"
           >
             <Avatar
-              src={story.author.avatarUrl || story.mediaUrl}
-              name={story.author.displayName}
+              src={story.author?.avatarUrl || story.mediaUrl}
+              name={story.author?.displayName || story.author?.username || 'Creator'}
               size="lg"
               ring={!story.viewed}
             />
             <span className="text-xs max-w-[70px] truncate text-[#090B10] dark:text-white/90">
-              {story.author.displayName.split(' ')[0]}
+              {(story.author?.displayName || story.author?.username || 'Creator').split(' ')[0]}
             </span>
           </button>
         ))}
@@ -280,16 +311,21 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                 <button
                   type="button"
                   onClick={() => {
+                    const uname = activeStory.author?.username;
                     setActiveIndex(null);
-                    openProfile(activeStory.author.username);
+                    if (uname) openProfile(uname);
                   }}
                   className="flex items-center gap-2.5 text-left"
                 >
-                  <Avatar src={activeStory.author.avatarUrl} name={activeStory.author.displayName} size="sm" />
+                  <Avatar
+                    src={activeStory.author?.avatarUrl || ''}
+                    name={activeStory.author?.displayName || activeStory.author?.username || 'Creator'}
+                    size="sm"
+                  />
                   <div>
                     <div className="flex items-center gap-1 text-sm font-semibold text-white">
-                      {activeStory.author.displayName}
-                      {activeStory.author.isVerified && <VerifiedBadge />}
+                      {activeStory.author?.displayName || activeStory.author?.username || 'Creator'}
+                      {activeStory.author?.isVerified && <VerifiedBadge />}
                     </div>
                     <p className="text-[11px] text-white/70">
                       {formatRelativeTime(activeStory.createdAt)} · {activeStory.privacy === 'close_friends' ? 'Close Friends' : 'Public'}
@@ -298,10 +334,13 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                 </button>
 
                 <div className="flex items-center gap-1">
-                  {user?.id === activeStory.author.id && (
+                  {user?.id && user.id === activeStory.author?.id && (
                     <button
                       type="button"
-                      onClick={() => void handleSaveHighlight()}
+                      onClick={() => {
+                        setHighlightTitle((activeStory.caption || '').slice(0, 20) || 'Highlights');
+                        setHighlightModalOpen(true);
+                      }}
                       title="Save to Highlights"
                       className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full bg-white/10 text-white hover:bg-[#8B5CF6]"
                     >
@@ -310,7 +349,10 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                   )}
                   <button
                     type="button"
-                    onClick={() => setActiveIndex(null)}
+                    onClick={() => {
+                      setHighlightModalOpen(false);
+                      setActiveIndex(null);
+                    }}
                     className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full bg-white/10 text-white"
                   >
                     <X className="w-4 h-4" />
@@ -339,7 +381,7 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
               )}
 
               {/* Story Overlays */}
-              {activeStory.overlays.map((ov) => (
+              {(activeStory.overlays || []).map((ov) => (
                 <div
                   key={ov.id}
                   style={{ left: `${ov.x}%`, top: `${ov.y}%`, color: ov.color || '#FFFFFF' }}
@@ -374,9 +416,10 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                     <div className="rounded-2xl bg-[#111318]/90 backdrop-blur-md border border-white/15 p-3.5 text-white">
                       <p className="text-xs font-semibold mb-2">{activeStory.pollQuestion}</p>
                       <div className="space-y-1.5">
-                        {activeStory.pollOptions.map((opt, oIdx) => {
-                          const totalVotes = activeStory.pollCounts.reduce((a, b) => a + b, 0);
-                          const count = activeStory.pollCounts[oIdx] || 0;
+                        {(activeStory.pollOptions || []).map((opt, oIdx) => {
+                          const counts = activeStory.pollCounts || [];
+                          const totalVotes = counts.reduce((a, b) => a + b, 0);
+                          const count = counts[oIdx] || 0;
                           const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
                           return (
                             <button
@@ -452,7 +495,7 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                   type="text"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder={`Reply to @${activeStory.author.username}...`}
+                  placeholder={`Reply to @${activeStory.author?.username || 'creator'}...`}
                   className="flex-1 rounded-full bg-white/10 border border-white/15 px-4 py-2 text-xs text-white placeholder:text-white/50 focus:outline-none focus:border-[#8B5CF6]"
                 />
                 <button
@@ -463,16 +506,16 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
                 </button>
               </form>
 
-              {showViewers && user?.id === activeStory.author.id && (
+              {showViewers && user?.id && user.id === activeStory.author?.id && (
                 <div className="rounded-xl bg-[#181B22] border border-white/10 p-3 max-h-36 overflow-y-auto">
-                  <p className="text-xs font-semibold text-white mb-2">Viewers ({activeStory.viewers.length})</p>
-                  {activeStory.viewers.length === 0 ? (
+                  <p className="text-xs font-semibold text-white mb-2">Viewers ({(activeStory.viewers || []).length})</p>
+                  {(activeStory.viewers || []).length === 0 ? (
                     <p className="text-xs text-[#9699A5]">No viewers yet.</p>
                   ) : (
                     <div className="space-y-1.5">
-                      {activeStory.viewers.map((v) => (
+                      {(activeStory.viewers || []).map((v) => (
                         <div key={v.id} className="flex items-center gap-2 text-xs text-white">
-                          <Avatar src={v.avatar_url} name={v.display_name} size="xs" />
+                          <Avatar src={v.avatar_url} name={v.display_name || v.username} size="xs" />
                           <span>@{v.username}</span>
                         </div>
                       ))}
@@ -482,6 +525,44 @@ export const StoriesBar: React.FC<{ onStoryPosted?: () => void }> = ({ onStoryPo
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Save Story to Highlights Modal */}
+      {highlightModalOpen && activeStory && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveHighlight}
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/10 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold">Save to Highlights</h3>
+              <button type="button" onClick={() => setHighlightModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={40}
+              value={highlightTitle}
+              onChange={(e) => setHighlightTitle(e.target.value)}
+              placeholder="Highlight collection name..."
+              className="w-full rounded-xl bg-[#F0F2F8] dark:bg-[#090B10] border border-black/10 dark:border-white/10 px-3.5 py-2.5 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setHighlightModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-black/10 dark:border-white/10 text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#8B5CF6] text-white text-xs font-semibold">
+                Save Highlight
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

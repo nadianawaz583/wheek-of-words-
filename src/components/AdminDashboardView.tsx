@@ -17,9 +17,13 @@ export const AdminDashboardView: React.FC = () => {
   const [logs, setLogs] = useState<any[]>([]);
 
   const loadAdminStatus = useCallback(async () => {
-    const res = await apiFetch<{ envPasscodeSet: boolean; claimed: boolean; isAdmin: boolean }>('/api/auth/admin-status');
-    setAdminStatus(res);
-    return res;
+    try {
+      const res = await apiFetch<{ envPasscodeSet: boolean; claimed: boolean; isAdmin: boolean }>('/api/auth/admin-status');
+      setAdminStatus(res);
+      return res;
+    } catch {
+      return null;
+    }
   }, []);
 
   const loadAdminData = useCallback(async () => {
@@ -30,19 +34,21 @@ export const AdminDashboardView: React.FC = () => {
         apiFetch<any>('/api/admin/reports'),
         apiFetch<any>('/api/admin/logs'),
       ]);
-      setMetrics(ov.metrics);
-      setUsers(us.users || []);
-      setReports(rep.reports || []);
-      setLogs(lg.logs || []);
+      setMetrics(ov?.metrics || null);
+      setUsers(Array.isArray(us?.users) ? us.users : []);
+      setReports(Array.isArray(rep?.reports) ? rep.reports : []);
+      setLogs(Array.isArray(lg?.logs) ? lg.logs : []);
     } catch {
       // Not admin yet
     }
   }, []);
 
   useEffect(() => {
-    loadAdminStatus().then((st) => {
-      if (st.isAdmin) void loadAdminData();
-    });
+    loadAdminStatus()
+      .then((st) => {
+        if (st?.isAdmin) void loadAdminData();
+      })
+      .catch(() => {});
   }, [loadAdminStatus, loadAdminData, user?.id]);
 
   const handleClaimAdmin = async (e: React.FormEvent) => {
@@ -113,21 +119,29 @@ export const AdminDashboardView: React.FC = () => {
   }
 
   const moderateUser = async (targetId: string, action: string, role?: string) => {
-    await apiFetch(`/api/admin/users/${targetId}/moderate`, {
-      method: 'POST',
-      body: JSON.stringify({ action, role }),
-    });
-    await loadAdminData();
-    showToast(`Applied ${action}`, 'success');
+    try {
+      await apiFetch(`/api/admin/users/${targetId}/moderate`, {
+        method: 'POST',
+        body: JSON.stringify({ action, role }),
+      });
+      await loadAdminData();
+      showToast(`Applied ${action}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Moderation action failed', 'error');
+    }
   };
 
   const resolveReport = async (reportId: string, decision: 'resolved' | 'dismissed', removeTarget: boolean) => {
-    await apiFetch(`/api/admin/reports/${reportId}/resolve`, {
-      method: 'POST',
-      body: JSON.stringify({ decision, removeTarget }),
-    });
-    await loadAdminData();
-    showToast(`Report ${decision}`, 'success');
+    try {
+      await apiFetch(`/api/admin/reports/${reportId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, removeTarget }),
+      });
+      await loadAdminData();
+      showToast(`Report ${decision}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not resolve report', 'error');
+    }
   };
 
   return (
@@ -151,17 +165,25 @@ export const AdminDashboardView: React.FC = () => {
         </div>
       </div>
 
+      {tab === 'overview' && !metrics && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-24 rounded-2xl bg-white dark:bg-[#111318] animate-pulse" />
+          ))}
+        </div>
+      )}
+
       {tab === 'overview' && metrics && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            { label: 'Total Users', value: metrics.totalUsers },
-            { label: 'Published Posts', value: metrics.totalPosts },
-            { label: 'Shorts & Views', value: `${metrics.totalReels} / ${formatCompactCount(metrics.totalReelViews)}` },
-            { label: 'Open Reports', value: metrics.openReports },
-            { label: 'Messages Sent', value: metrics.totalMessages },
-            { label: 'Total Likes', value: metrics.totalLikes },
-            { label: 'Live Streams', value: metrics.activeLives },
-            { label: 'Media Storage', value: `${(metrics.storageBytes / (1024 * 1024)).toFixed(2)} MB` },
+            { label: 'Total Users', value: metrics.totalUsers || 0 },
+            { label: 'Published Posts', value: metrics.totalPosts || 0 },
+            { label: 'Shorts & Views', value: `${metrics.totalReels || 0} / ${formatCompactCount(metrics.totalReelViews || 0)}` },
+            { label: 'Open Reports', value: metrics.openReports || 0 },
+            { label: 'Messages Sent', value: metrics.totalMessages || 0 },
+            { label: 'Total Likes', value: metrics.totalLikes || 0 },
+            { label: 'Live Streams', value: metrics.activeLives || 0 },
+            { label: 'Media Storage', value: `${((metrics.storageBytes || 0) / (1024 * 1024)).toFixed(2)} MB` },
           ].map((m) => (
             <div key={m.label} className="rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-4">
               <p className="text-xs text-[#5A5F72] dark:text-[#9699A5]">{m.label}</p>
@@ -240,7 +262,7 @@ export const AdminDashboardView: React.FC = () => {
               <div key={r.id} className="rounded-2xl bg-white dark:bg-[#111318] border border-black/10 dark:border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-mono text-[#B9A5FF]">
-                    {r.target_type.toUpperCase()} · {r.status} · Reported by @{r.reporter_username}
+                    {(r.target_type || 'item').toUpperCase()} · {r.status} · Reported by @{r.reporter_username || 'user'}
                   </p>
                   <p className="text-sm font-medium mt-1">{r.reason}</p>
                 </div>
