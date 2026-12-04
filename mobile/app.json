@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Wheel of Words",
+    "slug": "wheel-of-words",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#090B10"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.wheelofwords.mobile"
+    },
+    "android": {
+      "package": "app.wheelofwords.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#090B10"
+      }
+    }
+  }
+}

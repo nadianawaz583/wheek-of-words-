@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --wow-bg: #F7F8FC;
+    --wow-surface: #FFFFFF;
+    --wow-surface-elevated: #F0F2F8;
+    --wow-border: rgba(15, 18, 28, 0.08);
+    --wow-text: #090B10;
+    --wow-muted: #5A5F72;
+    --wow-accent: #8B5CF6;
+    --wow-accent-soft: #B9A5FF;
+  }
+
+  .dark {
+    --wow-bg: #090B10;
+    --wow-surface: #111318;
+    --wow-surface-elevated: #181B22;
+    --wow-border: rgba(255, 255, 255, 0.08);
+    --wow-text: #FFFFFF;
+    --wow-muted: #9699A5;
+    --wow-accent: #8B5CF6;
+    --wow-accent-soft: #B9A5FF;
+  }
+
+  html {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--wow-bg);
+    color: var(--wow-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.28);
+  border-radius: 9999px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Atmospheric top violet aura matching brand design */
+.wow-aura {
+  background: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(139, 92, 246, 0.22), transparent 70%);
+}

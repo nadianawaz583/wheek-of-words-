@@ -1,0 +1,6 @@
+{
+  "name": "Wheel of Words",
+  "description": "Connect. Create. Share. Express. A next-generation full-stack social media platform uniting posts, stories, short videos, camera filters, real-time messaging, WebRTC calls, and live streaming.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
