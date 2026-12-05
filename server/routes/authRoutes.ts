@@ -15,6 +15,30 @@ import {
 
 export const authRouter = Router();
 
+async function sendTransactionalEmail(
+  to: string,
+  subject: string,
+  text: string,
+  html: string,
+): Promise<boolean> {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  if (!apiKey) return false;
+  const from = (process.env.EMAIL_FROM || '').trim() || 'Wheel of Words <onboarding@resend.dev>';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function formatUserAccount(userId: string) {
   const profile = db
     .prepare(
@@ -69,7 +93,7 @@ authRouter.get('/check-username', (req, res) => {
   res.json({ available: !existing, reason: existing ? 'Username is already taken.' : 'Username is available.' });
 });
 
-authRouter.post('/register', (req, res) => {
+authRouter.post('/register', async (req, res) => {
   const { email, password, username, displayName } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanUsername = String(username || '').trim().toLowerCase();
@@ -130,13 +154,21 @@ authRouter.post('/register', (req, res) => {
     );
   }
 
+  const emailSent = await sendTransactionalEmail(
+    cleanEmail,
+    'Verify your Wheel of Words account',
+    `Your Wheel of Words verification code is: ${verificationCode}`,
+    `<p>Welcome to <strong>Wheel of Words</strong>.</p><p>Your verification code is: <strong style="font-size:20px;letter-spacing:2px;">${verificationCode}</strong></p>`,
+  );
+
   const token = signSessionToken({ userId: id, username: cleanUsername, role: 'user' });
   setSessionCookie(res, token);
 
   res.status(201).json({
     token,
     user: formatUserAccount(id),
-    verificationPreviewCode: verificationCode,
+    emailSent,
+    verificationPreviewCode: emailSent ? undefined : verificationCode,
   });
 });
 
@@ -217,7 +249,34 @@ authRouter.post('/verify-email', requireAuth, (req: AuthedRequest, res) => {
   res.json({ user: formatUserAccount(req.auth!.userId) });
 });
 
-authRouter.post('/request-reset', (req, res) => {
+authRouter.post('/resend-verification', requireAuth, async (req: AuthedRequest, res) => {
+  const account = db
+    .prepare('SELECT email, email_verified FROM auth_accounts WHERE id = ?')
+    .get(req.auth!.userId) as { email: string; email_verified: number } | undefined;
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  if (account.email_verified) {
+    res.json({ ok: true, alreadyVerified: true });
+    return;
+  }
+  const verificationCode = String(crypto.randomInt(100000, 999999));
+  db.prepare('UPDATE auth_accounts SET verification_code = ? WHERE id = ?').run(verificationCode, req.auth!.userId);
+  const emailSent = await sendTransactionalEmail(
+    account.email,
+    'Your new Wheel of Words verification code',
+    `Your Wheel of Words verification code is: ${verificationCode}`,
+    `<p>Your new Wheel of Words verification code is: <strong style="font-size:20px;letter-spacing:2px;">${verificationCode}</strong></p>`,
+  );
+  res.json({
+    ok: true,
+    emailSent,
+    verificationPreviewCode: emailSent ? undefined : verificationCode,
+  });
+});
+
+authRouter.post('/request-reset', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const account = db.prepare('SELECT id FROM auth_accounts WHERE email = ?').get(email) as { id: string } | undefined;
   if (!account) {
@@ -229,10 +288,19 @@ authRouter.post('/request-reset', (req, res) => {
     resetToken,
     account.id,
   );
+  const emailSent = await sendTransactionalEmail(
+    email,
+    'Reset your Wheel of Words password',
+    `Your Wheel of Words password reset code is: ${resetToken} (expires in 30 minutes).`,
+    `<p>Your Wheel of Words password reset code is: <strong style="font-size:20px;letter-spacing:2px;">${resetToken}</strong></p><p>It expires in 30 minutes.</p>`,
+  );
   res.json({
     ok: true,
-    message: 'Password reset token generated (SMTP not configured; token shown for verification).',
-    resetTokenPreview: resetToken,
+    emailSent,
+    message: emailSent
+      ? 'Password reset code sent to your email address.'
+      : 'Password reset token generated (email delivery not configured; code shown below).',
+    resetTokenPreview: emailSent ? undefined : resetToken,
   });
 });
 
@@ -311,6 +379,7 @@ authRouter.get('/integrations-status', (_req, res) => {
     turnRelayConfigured: Boolean(process.env.TURN_SERVER_URL),
     cloudinaryConfigured,
     cloudinaryCloudName: cloudName || null,
+    emailConfigured: Boolean((process.env.RESEND_API_KEY || '').trim()),
     localBackendActive: true,
   });
 });

@@ -8,7 +8,9 @@
     "CLOUDINARY_CLOUD_NAME": "nkfinywo",
     "CLOUDINARY_API_KEY": "",
     "CLOUDINARY_API_SECRET": "",
-    "CLOUDINARY_FOLDER": "wheel-of-words"
+    "CLOUDINARY_FOLDER": "wheel-of-words",
+    "RESEND_API_KEY": "",
+    "EMAIL_FROM": ""
   },
   "assets": {
     "directory": "./dist",

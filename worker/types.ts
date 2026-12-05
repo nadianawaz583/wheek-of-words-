@@ -8,6 +8,8 @@ export interface Env {
   CLOUDINARY_API_KEY?: string;
   CLOUDINARY_API_SECRET?: string;
   CLOUDINARY_FOLDER?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
   TURN_SERVER_URL?: string;
   VITE_GOOGLE_CLIENT_ID?: string;
   VITE_SUPABASE_URL?: string;

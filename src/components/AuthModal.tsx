@@ -21,6 +21,7 @@ export const AuthModal: React.FC = () => {
   const [usernameStatus, setUsernameStatus] = useState<{ available: boolean; reason: string } | null>(null);
   const [verifyCode, setVerifyCode] = useState('');
   const [previewVerifyCode, setPreviewVerifyCode] = useState<string | null>(null);
+  const [verifyEmailSent, setVerifyEmailSent] = useState(false);
 
   const [resetToken, setResetToken] = useState('');
   const [resetPreview, setResetPreview] = useState<string | null>(null);
@@ -62,16 +63,21 @@ export const AuthModal: React.FC = () => {
     setError('');
     setBusy(true);
     try {
-      const res = await apiFetch<{ token: string; verificationPreviewCode?: string }>('/api/auth/register', {
+      const res = await apiFetch<{ token: string; emailSent?: boolean; verificationPreviewCode?: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({ email, username, displayName, password }),
       });
       setAuthToken(res.token);
       await refreshUser();
-      if (res.verificationPreviewCode) {
-        setPreviewVerifyCode(res.verificationPreviewCode);
+      if (res.emailSent || res.verificationPreviewCode) {
+        setVerifyEmailSent(Boolean(res.emailSent));
+        setPreviewVerifyCode(res.verificationPreviewCode || null);
+        setVerifyCode('');
         setMode('verify');
-        showToast('Account created! Verify your email code below.', 'success');
+        showToast(
+          res.emailSent ? 'Account created! Check your email for the verification code.' : 'Account created! Verify your email code below.',
+          'success',
+        );
       } else {
         setAuthModalOpen(false);
         showToast('Welcome to Wheel of Words!', 'success');
@@ -106,6 +112,30 @@ export const AuthModal: React.FC = () => {
       }
     } catch (err: any) {
       setError(err.message || 'Sign in failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ emailSent?: boolean; verificationPreviewCode?: string; alreadyVerified?: boolean }>(
+        '/api/auth/resend-verification',
+        { method: 'POST' },
+      );
+      if (res.alreadyVerified) {
+        await refreshUser();
+        setAuthModalOpen(false);
+        showToast('Email is already verified!', 'success');
+        return;
+      }
+      setVerifyEmailSent(Boolean(res.emailSent));
+      setPreviewVerifyCode(res.verificationPreviewCode || null);
+      showToast(res.emailSent ? 'Verification email sent!' : 'Generated a fresh verification code.', 'info');
+    } catch (err: any) {
+      setError(err.message || 'Could not resend verification code');
     } finally {
       setBusy(false);
     }
@@ -335,16 +365,33 @@ export const AuthModal: React.FC = () => {
 
         {mode === 'verify' && (
           <form onSubmit={handleVerifyEmail} className="space-y-4">
-            <div className="flex items-center gap-2 text-[#B9A5FF] text-sm font-medium">
+            <div className="flex items-center gap-2 text-[#6D28D9] dark:text-[#B9A5FF] text-sm font-medium">
               <ShieldCheck className="w-5 h-5" />
               Verify your email address
             </div>
-            {previewVerifyCode && (
-              <div className="rounded-xl bg-[#8B5CF6]/10 border border-[#8B5CF6]/30 p-3 text-xs">
-                <p className="text-[#9699A5]">Email delivery is awaiting SMTP configuration. Use your generated verification code:</p>
-                <p className="mt-1 font-mono text-base font-bold text-[#B9A5FF]">{previewVerifyCode}</p>
+            {verifyEmailSent ? (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+                We sent a 6-digit verification code to <span className="font-semibold">{email}</span>. Enter it below.
               </div>
-            )}
+            ) : previewVerifyCode ? (
+              <div className="rounded-xl bg-[#8B5CF6]/10 border border-[#8B5CF6]/30 p-3 text-xs space-y-2">
+                <p className="text-[#5A5F72] dark:text-[#9699A5]">
+                  Email delivery is awaiting provider config (`RESEND_API_KEY`). Use your generated verification code:
+                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-lg font-bold tracking-widest text-[#6D28D9] dark:text-[#B9A5FF]">
+                    {previewVerifyCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVerifyCode(previewVerifyCode)}
+                    className="px-2.5 py-1 rounded-lg bg-[#8B5CF6] text-white text-xs font-medium hover:bg-[#7C3AED]"
+                  >
+                    Use Code
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <input
               type="text"
               required
@@ -357,9 +404,17 @@ export const AuthModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={busy}
-                className="flex-1 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] py-2.5 text-sm font-semibold text-white"
+                className="flex-1 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:opacity-50 py-2.5 text-sm font-semibold text-white"
               >
                 Verify Email
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleResendVerification()}
+                className="px-3.5 rounded-xl border border-black/10 dark:border-white/10 text-xs font-medium hover:border-[#8B5CF6]"
+              >
+                Resend
               </button>
               <button
                 type="button"
@@ -396,9 +451,18 @@ export const AuthModal: React.FC = () => {
               </div>
             </div>
             {resetPreview && (
-              <div className="rounded-xl bg-[#8B5CF6]/10 border border-[#8B5CF6]/30 p-3 text-xs">
-                <span className="text-[#9699A5]">Reset Token (SMTP awaiting config): </span>
-                <span className="font-mono font-bold text-[#B9A5FF]">{resetPreview}</span>
+              <div className="rounded-xl bg-[#8B5CF6]/10 border border-[#8B5CF6]/30 p-3 text-xs flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[#5A5F72] dark:text-[#9699A5]">Reset Code: </span>
+                  <span className="font-mono font-bold text-[#6D28D9] dark:text-[#B9A5FF]">{resetPreview}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResetToken(resetPreview)}
+                  className="px-2.5 py-1 rounded-lg bg-[#8B5CF6] text-white text-xs font-medium hover:bg-[#7C3AED]"
+                >
+                  Use Code
+                </button>
               </div>
             )}
             <div>
