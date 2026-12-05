@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-04",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "CLOUDINARY_CLOUD_NAME": "",
+    "CLOUDINARY_CLOUD_NAME": "nkfinywo",
     "CLOUDINARY_API_KEY": "",
     "CLOUDINARY_API_SECRET": "",
     "CLOUDINARY_FOLDER": "wheel-of-words"
